@@ -638,11 +638,11 @@ and commands are unchanged.
 consumers (the console, bridges, serial devices) never know which kind of
 port they have.
 
-<a name="io-015-02" href="#io-015-02">IO-015-02</a> **`io::stream::Port`** (`lib/io/stream.hpp`), a handle used in task context:
+<a name="io-015-02" href="#io-015-02">IO-015-02</a> **`io::stream::Stream`** (`lib/io/stream.hpp`), a handle used in task context:
 `peek()` (the oldest unread bytes, contiguous) and `consume(n)`;
 `write(pieces)`, all-or-nothing (a log line is never split), false when it
 does not fit; `writable()`, the most one write takes now, and `room_for(n)`;
-`session()`, 0 while nothing is connected and a new value on every connection
+`connection()`, 0 while nothing is connected and a new value on every connection
 or reset, when buffers are flushed; `counters()` (bytes each way, dropped input
 bytes, dropped writes, line errors); `echo()`, whether the far end is a
 terminal that expects device echo; and the node's delivery policy, `lossy()`
@@ -701,7 +701,7 @@ its own line collection, echo (where `echo()`), and a fresh line at each new
 session; input polled round robin, one line per tick. The description's
 `console` node (`tasuki/console`, `port0` to `port3`, all optional) has no
 driver but `handles: true`, so the checker reserves its ports and the
-generator adds `std::array<io::stream::Port, N> console_ports` (the connected
+generator adds `std::array<io::stream::Stream, N> console_ports` (the connected
 ports, in port order) to `gen::Io`; the composition builds `Console terminal{platform,
 io.console_ports}`. The STM32 console's `console` takes `vcp` (each board
 file's ST-LINK UART, named by role whatever its instance), `usb` and

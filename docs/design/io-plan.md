@@ -578,7 +578,7 @@ features ([spec](../spec/io.md#byte-streams)).
 
 **Steps.**
 
-1. **`io::stream::Port` and the `stream` interface**, with a host loopback
+1. **`io::stream::Stream` and the `stream` interface**, with a host loopback
    provider and a stdio provider. Host tests: atomic writes, overflow
    counting, sessions and flushing.
 2. **Providers.** The STM32 U(S)ART driver behind `st/stm32-usart` (board

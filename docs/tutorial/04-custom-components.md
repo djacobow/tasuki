@@ -12,13 +12,13 @@ module. Names identify instances; they do not grant shared hardware ownership.
 ## A new console port
 
 The usual way to give the console a new source of bytes is a byte-stream
-provider: an object that hands out `io::stream::Port` handles
+provider: an object that hands out `io::stream::Stream` handles
 ([byte streams](../spec/io.md#io-015)). The shared
 `console::Console<Event, Platform, N>` (`lib/console/console.hpp`) then does
 line collection, echo, sessions and log output over it, alongside any other
 ports. A provider supplies `peek()`/`consume()` over its input buffer
 (`io::stream::Ring` for an interrupt producer), all-or-nothing `write()`,
-`writable()`, `session()`, `counters()` and whether the far end expects device
+`writable()`, `connection()`, `counters()` and whether the far end expects device
 echo. With an IO description it is a generated member; without one, call its
 start and stop yourself, as `platform/host/stdio_stream.hpp` shows in the host
 console example.

@@ -84,7 +84,7 @@ network listeners beyond the current single-client TCP console.
 | <a name="core-003-05" href="#core-003-05">CORE-003-05</a> | `tasuki::platform::stm32h5` | STM32H5 platform implementation. |
 | <a name="core-003-06" href="#core-003-06">CORE-003-06</a> | `tasuki::platform::stm32h7` | STM32H7 platform implementation (H755 M7). |
 | <a name="core-003-07" href="#core-003-07">CORE-003-07</a> | `tasuki::platform::fake` | Fake clock, timer, and sleep implementation. |
-| <a name="core-003-08" href="#core-003-08">CORE-003-08</a> | `tasuki::console` | Shared line collection, display, buffered output, CRTP console module, and the byte-stream `Console`/`PortSet`. |
+| <a name="core-003-08" href="#core-003-08">CORE-003-08</a> | `tasuki::console` | Shared line collection, display, buffered output, CRTP console module, and the byte-stream `Console`/`StreamSet`. |
 | <a name="core-003-09" href="#core-003-09">CORE-003-09</a> | `tasuki::storage` / `tasuki::storage::sd` | Optional FatFs volume (read-only by default), filesystem module, and the SPI SD initializer, transport and card session; see [storage](docs/guides/storage.md). |
 | <a name="core-003-10" href="#core-003-10">CORE-003-10</a> | `tasuki::watchdog` | Watchdog controller, trial-image confirmation and the `HealthModule` scheduler module; see [services](docs/spec/services.md#svc-007). |
 | <a name="core-003-11" href="#core-003-11">CORE-003-11</a> | `tasuki::net` | Optional standalone lwIP service, TCP server and byte stream, UDP datagrams, and thin module adapter. |

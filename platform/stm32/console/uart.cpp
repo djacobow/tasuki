@@ -69,7 +69,7 @@ namespace tasuki::platform::stm32 {
     active_ = false;
   }
 
-  const io::stream::Port::Operations UartStream::kOperations{
+  const io::stream::Stream::Operations UartStream::kOperations{
       [](void* owner, std::size_t) { return Self(owner).rx_.peek(); },
       [](void* owner, std::size_t, std::size_t size) {
         Self(owner).rx_.consume(size);

@@ -92,6 +92,15 @@ This design uses, and phase 0 renames the code to:
 The stream's halves are "input" and "output" rather than "source" and "sink",
 so that "source" keeps one meaning (command source).
 
+Phase 0 renamed the stream layer: `io::stream::Port` is `io::stream::Stream`,
+`session()` is `connection()` (on streams and `net::TcpServer`), the stream
+capability `sessions: fixed | connections` is `connections: fixed |
+transient`, and the console's `PortSet` is `StreamSet`. Two uses of "port"
+stay, because they are the IO description language's own term (IO-006): a
+node's `provides:` and `consumes:` entries are its ports, so the console's
+`port0..port3` and the generated `<node>_ports` keep their names, as does
+`board stats`' `console port0:` line, which names those slots.
+
 ## Model: sessions, replies and the diagnostic log
 
 A **session** is a console's command context on one stream: its line input

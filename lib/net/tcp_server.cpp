@@ -24,7 +24,7 @@ namespace tasuki::net {
         return ERR_ABRT;
       }
       self.client_ = client;
-      ++self.session_;
+      ++self.connection_;
       tcp_arg(client, &self);
       tcp_recv(client, Receive);
       tcp_err(client, Error);
@@ -70,7 +70,7 @@ namespace tasuki::net {
         tcp_err(client, nullptr);
         tcp_abort(client);
       }
-      ++session_;
+      ++connection_;
     }
     head_ = received_ = queued_ = 0;
   }

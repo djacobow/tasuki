@@ -3,7 +3,7 @@
 // clang-format off
 /* tasuki-io-binding/1
 # The full-speed USB device's CDC-ACM port as a byte stream
-# (stm32::UsbStream below). A session starts when the host opens the port
+# (stm32::UsbStream below). A connection starts when the host opens the port
 # (the device is configured) and ends when it closes or the bus resets.
 compatible: st/stm32-usb
 description: STM32 USB full-speed device (DRD or OTG core) running CDC-ACM.
@@ -23,7 +23,7 @@ properties:
 provides:
   stream:
     interface: stream
-    capabilities: {rx_buffer: 512 bytes, tx_buffer: $tx_buffer, max_write: 768 bytes, sessions: connections, echo: true}
+    capabilities: {rx_buffer: 512 bytes, tx_buffer: $tx_buffer, max_write: 768 bytes, connections: transient, echo: true}
 */
 // clang-format on
 
@@ -37,13 +37,13 @@ provides:
 namespace tasuki::platform::stm32 {
   using Platform = board::Platform;
 
-  // The CDC-ACM port as an io::stream::Port. The middleware's receive
+  // The CDC-ACM port as an io::stream::Stream. The middleware's receive
   // callback (USB interrupt) pushes bytes into a ring and is flow controlled:
   // when the ring cannot take another full packet, the OUT endpoint is left
   // un-armed (the host is NAKed and retries, nothing is dropped) until the
   // task consumes enough to re-arm it. Writes are framed into
-  // a double buffer the USB FIFO sends from. Each new host session (a reset,
-  // or the device becoming configured again) is a new session number and
+  // a double buffer the USB FIFO sends from. Each new host connection (a reset,
+  // or the device becoming configured again) is a new connection number and
   // discards buffered input and output. One instance per program: the C
   // middleware routes callbacks through one pointer.
   class UsbStream {
@@ -59,7 +59,7 @@ namespace tasuki::platform::stm32 {
 
     static constexpr const char* name() { return "usb"; }
 
-    io::stream::Port stream() { return {this, 0, &kOperations, delivery_}; }
+    io::stream::Stream stream() { return {this, 0, &kOperations, delivery_}; }
 
     hal::Status init();
     void deinit();
@@ -81,8 +81,8 @@ namespace tasuki::platform::stm32 {
       return *static_cast<UsbStream*>(owner);
     }
 
-    // Task side: follows the device state into a session number.
-    std::uint32_t Session();
+    // Task side: follows the device state into a connection number.
+    std::uint32_t Connection();
 
     // Task side: re-arm paused reception once a full packet fits.
     void Resume();
@@ -90,7 +90,7 @@ namespace tasuki::platform::stm32 {
     // Full-speed bulk packets; the ring must hold at least one.
     static constexpr std::size_t kPacketSize = 64;
 
-    static const io::stream::Port::Operations kOperations;
+    static const io::stream::Stream::Operations kOperations;
 
     Platform& platform_;
     io::stream::Delivery delivery_;
@@ -101,7 +101,7 @@ namespace tasuki::platform::stm32 {
     console::BufferedOutput<Platform, Driver, board::kUsbTxCapacity> output_;
     std::atomic<bool> reset_{false};
     std::atomic<std::uint32_t> rx_bytes_{0};
-    std::uint32_t session_ = 0, counter_ = 0;
+    std::uint32_t connection_ = 0, counter_ = 0;
     bool active_ = false, attempted_ = false;
   };
 

@@ -204,8 +204,8 @@ Omitting the `tcp` feature removes the console without disabling networking, UAR
 asynchronous UART/USB transmission. A common CRTP console module handles task
 scheduling, dropped-line reporting, command logging/dispatch, and independent
 source/subscriber registration. `console::Console<Event, Platform, N>` (module
-name `terminal`) serves any subset of `io::stream::Port` byte streams through
-`console::PortSet`; stream providers retain session, echo, and I/O rules.
+name `terminal`) serves any subset of `io::stream::Stream` byte streams through
+`console::StreamSet`; stream providers retain connection, echo, and I/O rules.
 Prefer application ownership and borrowed callback contexts over singleton
 objects. HAL/middleware APIs without user context may use a minimal callback
 routing pointer, with teardown quiescing hardware before detaching it. lwIP's

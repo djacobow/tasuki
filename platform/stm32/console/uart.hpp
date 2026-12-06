@@ -23,7 +23,7 @@ properties:
 provides:
   stream:
     interface: stream
-    capabilities: {rx_buffer: 1024 bytes, tx_buffer: 4096 bytes, max_write: 768 bytes, sessions: fixed, baud: $baud, echo: true}
+    capabilities: {rx_buffer: 1024 bytes, tx_buffer: 4096 bytes, max_write: 768 bytes, connections: fixed, baud: $baud, echo: true}
 */
 // clang-format on
 
@@ -37,11 +37,12 @@ namespace tasuki::platform::stm32 {
   namespace core = tasuki::core;
   using Platform = board::Platform;
 
-  // The board's console USART as an io::stream::Port. init() starts reception;
-  // each received byte goes from the interrupt into a ring (a full ring drops
-  // and counts); writes are framed into the board's DMA double buffer. Session
-  // 1 from init (a UART has no connections). One instance per program: the
-  // HAL's callbacks have no context. DMA storage is board-owned.
+  // The board's console USART as an io::stream::Stream. init() starts
+  // reception; each received byte goes from the interrupt into a ring (a full
+  // ring drops and counts); writes are framed into the board's DMA double
+  // buffer. Connection 1 from init: a UART is always connected. One instance
+  // per program: the HAL's callbacks have no context. DMA storage is
+  // board-owned.
   class UartStream final {
    public:
     // delivery: the `lossy` and `overflow` properties above
@@ -55,7 +56,7 @@ namespace tasuki::platform::stm32 {
 
     static constexpr const char* name() { return "uart"; }
 
-    io::stream::Port stream() { return {this, 0, &kOperations, delivery_}; }
+    io::stream::Stream stream() { return {this, 0, &kOperations, delivery_}; }
 
     hal::Status init();
     void deinit();
@@ -78,7 +79,7 @@ namespace tasuki::platform::stm32 {
 
     void StartReceive();
 
-    static const io::stream::Port::Operations kOperations;
+    static const io::stream::Stream::Operations kOperations;
 
     io::stream::Delivery delivery_;
     Driver driver_;
@@ -98,7 +99,7 @@ namespace tasuki::platform::stm32 {
 
    public:
     explicit UartConsole(Platform& platform, const char* name = nullptr)
-        : Base(name), uart_(platform), ports_(platform, {uart_.stream()}) {}
+        : Base(name), uart_(platform), streams_(platform, {uart_.stream()}) {}
 
     static constexpr const char* name() { return "uart"; }
 
@@ -111,22 +112,22 @@ namespace tasuki::platform::stm32 {
 
     void stop() { uart_.deinit(); }
 
-    bool poll_line(console::Line& line) { return ports_.poll_line(line); }
+    bool poll_line(console::Line& line) { return streams_.poll_line(line); }
 
-    void output(const core::LogRecord& record) { ports_.output(record); }
+    void output(const core::LogRecord& record) { streams_.output(record); }
 
     bool ready(const core::LogRecord& record, bool pressed) {
-      return ports_.ready(record, pressed);
+      return streams_.ready(record, pressed);
     }
 
-    std::uint32_t take_dropped() { return ports_.take_dropped(); }
+    std::uint32_t take_dropped() { return streams_.take_dropped(); }
 
     void log_statistics(core::SchedulerInterface<Event>& scheduler) {
-      ports_.log_statistics(scheduler);
+      streams_.log_statistics(scheduler);
     }
 
    private:
     UartStream uart_;
-    console::PortSet<Platform, 1> ports_;
+    console::StreamSet<Platform, 1> streams_;
   };
 }  // namespace tasuki::platform::stm32

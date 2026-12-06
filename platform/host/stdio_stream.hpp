@@ -15,13 +15,13 @@
 namespace tasuki::platform::host {
 
 
-  // The process's stdin and stdout as an io::stream::Port, so a host program
+  // The process's stdin and stdout as an io::stream::Stream, so a host program
   // runs the same console as a board (docs/spec/io.md "Byte streams").
   //
   // A reader thread copies stdin into a ring, waiting (never dropping) while
   // the ring is full; it calls no Tasuki API. EOF ends input only: the port
   // stays connected and writable, and nothing stops. Writes go to stdout
-  // whole, flushed, under a mutex. Session 1 from init(). The terminal
+  // whole, flushed, under a mutex. Connection 1 from init(). The terminal
   // echoes typed input itself, so the port does not ask for device echo.
   // init()/deinit() start and join the reader; deinit() is safe twice.
   class StdioStream {
@@ -33,7 +33,7 @@ namespace tasuki::platform::host {
     StdioStream(const StdioStream&) = delete;
     StdioStream& operator=(const StdioStream&) = delete;
 
-    io::stream::Port stream() { return {this, 0, &kOperations}; }
+    io::stream::Stream stream() { return {this, 0, &kOperations}; }
 
     void init() {
       if (reader_.joinable()) {
@@ -97,7 +97,7 @@ namespace tasuki::platform::host {
       return true;
     }
 
-    static const io::stream::Port::Operations kOperations;
+    static const io::stream::Stream::Operations kOperations;
 
     io::stream::Ring<4096> rx_;
     std::jthread reader_;
@@ -107,7 +107,7 @@ namespace tasuki::platform::host {
     std::uint64_t tx_bytes_ = 0;
   };
 
-  inline const io::stream::Port::Operations StdioStream::kOperations{
+  inline const io::stream::Stream::Operations StdioStream::kOperations{
       [](void* owner, std::size_t) {
         return StdioStream::Self(owner).rx_.peek();
       },

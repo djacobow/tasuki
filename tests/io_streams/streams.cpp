@@ -51,7 +51,7 @@ TEST_CASE("one console takes lines from every port and logs to all of them") {
   FakeStream uart, tcp;
   tcp.echo = false;
   tasuki::console::Console<test::Event, test::Fake, 2> console{
-      platform, {uart.port(), tcp.port()}};
+      platform, {uart.stream(), tcp.stream()}};
   tasuki::console::Line line;
   CHECK_FALSE(console.poll_line(line));
   uart.type("he");
@@ -80,11 +80,12 @@ TEST_CASE("one console takes lines from every port and logs to all of them") {
 }
 
 TEST_CASE(
-    "a new session drops the partial line; a disconnected port is skipped") {
+    "a new connection drops the partial line; a disconnected stream is "
+    "skipped") {
   test::Fake platform;
   FakeStream usb, tcp;
   tasuki::console::Console<test::Event, test::Fake, 2> console{
-      platform, {usb.port(), tcp.port()}};
+      platform, {usb.stream(), tcp.stream()}};
   tasuki::console::Line line;
   tcp.type("rese");
   CHECK_FALSE(console.poll_line(line));
@@ -92,7 +93,7 @@ TEST_CASE(
   tcp.type("t\n");
   REQUIRE(console.poll_line(line));
   CHECK(line.view() == "t");  // not "reset"
-  usb.session = 0;            // unplugged
+  usb.connection = 0;         // unplugged
   usb.output.clear();
   console.output(Record("x"));
   CHECK(usb.output.empty());
@@ -104,7 +105,7 @@ TEST_CASE("warnings show where they were logged, unless turned off") {
   FakeStream tcp;
   tcp.echo = false;
   tasuki::console::Console<test::Event, test::Fake, 1> console{platform,
-                                                               {tcp.port()}};
+                                                               {tcp.stream()}};
   core::LogRecord record{0, core::Level::warning, "test", "task", "careful"};
   record.location = {"careful.cpp", 12};
   console.output(record);
@@ -123,7 +124,7 @@ TEST_CASE("a log line that does not fit is dropped whole") {
   FakeStream uart;
   uart.capacity = 10;
   tasuki::console::Console<test::Event, test::Fake, 1> console{platform,
-                                                               {uart.port()}};
+                                                               {uart.stream()}};
   console.output(Record("a message longer than ten bytes"));
   CHECK(uart.output.empty());  // never a fragment
   CHECK(console.dropped_lines(0) == 1);
@@ -133,7 +134,7 @@ TEST_CASE("ports are polled round robin, one line per tick") {
   test::Fake platform;
   FakeStream a, b;
   tasuki::console::Console<test::Event, test::Fake, 2> console{
-      platform, {a.port(), b.port()}};
+      platform, {a.stream(), b.stream()}};
   tasuki::console::Line line;
   a.type("a1\na2\n");
   b.type("b1\n");
@@ -157,7 +158,7 @@ TEST_CASE("a console with no ports is valid") {
 TEST_CASE("a bridge copies both ways and waits while a side is full or gone") {
   FakeStream tcp, usb;
   tcp.echo = false;
-  tasuki::io::StreamBridge bridge{tcp.port(), usb.port()};
+  tasuki::io::StreamBridge bridge{tcp.stream(), usb.stream()};
   tcp.type("hello");
   usb.type("world");
   bridge.tick(0);
@@ -174,11 +175,11 @@ TEST_CASE("a bridge copies both ways and waits while a side is full or gone") {
   bridge.tick(0);
   CHECK(usb.output == "helloabcdef");
   // Disconnected: nothing is written until it is back.
-  tcp.session = 0;
+  tcp.connection = 0;
   usb.type("later");
   bridge.tick(0);
   CHECK(tcp.output == "world");
-  tcp.session = 7;
+  tcp.connection = 7;
   bridge.tick(0);
   CHECK(tcp.output == "worldlater");
 }
@@ -187,7 +188,7 @@ TEST_CASE("a receive error on a port discards the line being typed") {
   test::Fake platform;
   FakeStream uart;
   tasuki::console::Console<test::Event, test::Fake, 1> console{platform,
-                                                               {uart.port()}};
+                                                               {uart.stream()}};
   tasuki::console::Line line;
   uart.type("board led ");
   CHECK_FALSE(console.poll_line(line));
@@ -202,7 +203,7 @@ TEST_CASE("the console is ready for a record only when every port has room") {
   test::Fake platform;
   FakeStream uart, usb;
   tasuki::console::Console<test::Event, test::Fake, 2> console{
-      platform, {uart.port(), usb.port()}};
+      platform, {uart.stream(), usb.stream()}};
   const auto record = Record("hello");
   console.output(record);
   const auto line = uart.output.size();  // what one record takes
@@ -214,10 +215,10 @@ TEST_CASE("the console is ready for a record only when every port has room") {
   CHECK(console.ready(record));
   // An unconnected port never holds records back.
   usb.capacity = 0;
-  usb.session = 0;
+  usb.connection = 0;
   CHECK(console.ready(record));
   // A shown input line is erased first, so the erase must fit too.
-  usb.session = 1;
+  usb.connection = 1;
   usb.capacity = line;
   uart.capacity = line;
   uart.type("ab");
@@ -235,7 +236,7 @@ TEST_CASE("a lossy port never holds records back and drops what does not fit") {
   usb.delivery.lossy = true;
   usb.capacity = 0;  // a host that is not reading
   tasuki::console::Console<test::Event, test::Fake, 2> console{
-      platform, {uart.port(), usb.port()}};
+      platform, {uart.stream(), usb.stream()}};
   const auto record = Record("hello");
   CHECK(console.ready(record));
   console.output(record);
@@ -251,7 +252,7 @@ TEST_CASE("a full log queue spills past ports that may drop, not hold ones") {
   FakeStream usb, uart;
   uart.delivery.overflow = tasuki::io::stream::Overflow::drop;
   tasuki::console::Console<test::Event, test::Fake, 2> console{
-      platform, {usb.port(), uart.port()}};
+      platform, {usb.stream(), uart.stream()}};
   const auto record = Record("hello");
   uart.capacity = 0;                          // the slow port is busy
   CHECK_FALSE(console.ready(record, false));  // room may come: wait
@@ -267,7 +268,7 @@ TEST_CASE("a full log queue spills past ports that may drop, not hold ones") {
   // A hold port waits even then; the logger drops new records instead.
   uart.delivery.overflow = tasuki::io::stream::Overflow::hold;
   tasuki::console::Console<test::Event, test::Fake, 2> holding{
-      platform, {usb.port(), uart.port()}};
+      platform, {usb.stream(), uart.stream()}};
   uart.capacity = uart.output.size();
   CHECK_FALSE(holding.ready(record, true));
 }
@@ -278,7 +279,7 @@ TEST_CASE("a marking port says how many bytes it dropped once it has room") {
   uart.echo = false;
   REQUIRE(uart.delivery.overflow == tasuki::io::stream::Overflow::mark);
   tasuki::console::Console<test::Event, test::Fake, 2> console{
-      platform, {usb.port(), uart.port()}};
+      platform, {usb.stream(), uart.stream()}};
   const auto first = Record("first");
   console.output(first);
   const auto line = uart.output.size();

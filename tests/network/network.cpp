@@ -463,10 +463,10 @@ TEST_CASE("TCP server isolates clients and bounds session buffers") {
   service.poll();
   auto ack = Connect(f, service, 40000);
   REQUIRE(server.connected());
-  auto session = server.session();
+  auto session = server.connection();
   Connect(f, service, 40001);
   REQUIRE(server.connected());
-  REQUIRE(server.session() == session);
+  REQUIRE(server.connection() == session);
   REQUIRE((f.tx[f.sent - 1].bytes[47] & 4) != 0);  // Second client reset.
 
   f.queue(Tcp(40000, 101, ack, 0x18, "he"));
@@ -495,7 +495,7 @@ TEST_CASE("TCP server isolates clients and bounds session buffers") {
   f.queue(Tcp(40000, 107, ack + 7, 0x14));
   service.poll();
   REQUIRE_FALSE(server.connected());
-  REQUIRE(server.session() != session);
+  REQUIRE(server.connection() != session);
   Connect(f, service, 40002);
   REQUIRE(server.read(input) == 0);
   REQUIRE(

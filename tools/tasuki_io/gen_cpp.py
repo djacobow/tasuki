@@ -290,7 +290,7 @@ def generate(model: Model, ids: dict[str, int], namespace: str, lock_path: str |
         ports = [name for name, connection in device.connections.items()
                  if connection.provider is not None]
         out.append(f"    // Handles for the application's `{path}` ({device.compatible}).\n")
-        out.append(f"    std::array<tasuki::io::stream::Port, {len(ports)}> "
+        out.append(f"    std::array<tasuki::io::stream::Stream, {len(ports)}> "
                    f"{identifier(path)}_ports{{{{")
         out.append(", ".join(_device_handle(model, path, name, device.binding.location)
                              for name in ports) + "}};\n")

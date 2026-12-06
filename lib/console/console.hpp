@@ -34,19 +34,20 @@ namespace tasuki::console {
   // that cannot take it loses it as its overflow policy allows
   // (io::stream::Overflow), and the console waits for the others. Each
   // port has its own line collection and, where the far end is a terminal
-  // (Port::echo), its own echo of the line being typed, kept below
-  // asynchronous log output. A port whose session changes (a TCP or USB
+  // (Stream::echo), its own echo of the line being typed, kept below
+  // asynchronous log output. A stream whose connection changes (a TCP or USB
   // connection, a link reset) starts with an empty line. Input is polled
   // round robin, at most one complete line per call, and at most 256 bytes
   // per port per call. Task context only.
   template <typename Platform, std::size_t N>
-  class PortSet {
+  class StreamSet {
    public:
-    PortSet(Platform& platform, const std::array<io::stream::Port, N>& ports)
-        : ports_(Make(platform, ports, std::make_index_sequence<N>{})) {}
+    StreamSet(Platform& platform,
+              const std::array<io::stream::Stream, N>& streams)
+        : streams_(Make(platform, streams, std::make_index_sequence<N>{})) {}
 
-    PortSet(const PortSet&) = delete;
-    PortSet& operator=(const PortSet&) = delete;
+    StreamSet(const StreamSet&) = delete;
+    StreamSet& operator=(const StreamSet&) = delete;
 
     // Also writes each pending dropped-bytes marker once its port has room,
     // so the gap shows even when no further log lines come.
@@ -54,11 +55,11 @@ namespace tasuki::console {
       if constexpr (N == 0) {
         return false;
       }
-      for (auto& state : ports_) {
+      for (auto& state : streams_) {
         if (state.lost_bytes && Connected(state)) {
           const Marker marker(state.lost_bytes);
           const std::array<std::string_view, 1> pieces{marker.view()};
-          if (state.port.room_for(Erase(state) + marker.view().size())) {
+          if (state.stream.room_for(Erase(state) + marker.view().size())) {
             Show(state, pieces);
             state.lost_bytes = 0;
           }
@@ -66,7 +67,7 @@ namespace tasuki::console {
       }
       for (std::size_t n = 0; n < N; ++n) {
         const std::size_t index = next_ + n < N ? next_ + n : next_ + n - N;
-        if (Poll(ports_[index], line)) {
+        if (Poll(streams_[index], line)) {
           next_ = index + 1 == N ? 0 : index + 1;
           return true;
         }
@@ -84,12 +85,13 @@ namespace tasuki::console {
           locations_ ? location.view() : std::string_view{};
       const std::size_t size =
           prefix.view().size() + record.message.size() + where.size() + 2;
-      for (auto& state : ports_) {
+      for (auto& state : streams_) {
         if (!Connected(state)) {
           continue;
         }
         const Marker marker(state.lost_bytes);
-        if (!state.port.room_for(Erase(state) + marker.view().size() + size)) {
+        if (!state.stream.room_for(Erase(state) + marker.view().size() +
+                                   size)) {
           Lose(state, size);
           continue;
         }
@@ -110,13 +112,15 @@ namespace tasuki::console {
       const std::size_t size =
           core::LogPrefix<>::size(record) + record.message.size() +
           (locations_ ? core::LogLocation::size(record) : 0) + 2;
-      for (auto& state : ports_) {
-        if (state.port.session() == 0 || state.port.lossy() ||
-            (pressed && state.port.overflow() != io::stream::Overflow::hold)) {
+      for (auto& state : streams_) {
+        if (state.stream.connection() == 0 || state.stream.lossy() ||
+            (pressed &&
+             state.stream.overflow() != io::stream::Overflow::hold)) {
           continue;
         }
         const Marker marker(state.lost_bytes);
-        if (!state.port.room_for(Erase(state) + marker.view().size() + size)) {
+        if (!state.stream.room_for(Erase(state) + marker.view().size() +
+                                   size)) {
           return false;
         }
       }
@@ -125,7 +129,7 @@ namespace tasuki::console {
 
     // Log lines port `index` has lost for lack of room since startup.
     std::uint32_t dropped_lines(std::size_t index) const {
-      return index < N ? ports_[index].lost_lines : 0;
+      return index < N ? streams_[index].lost_lines : 0;
     }
 
     // Show records' source locations after the message (on by default).
@@ -133,7 +137,7 @@ namespace tasuki::console {
 
     std::uint32_t take_dropped() {
       std::uint32_t dropped = 0;
-      for (auto& state : ports_) {
+      for (auto& state : streams_) {
         dropped += state.input.take_dropped();
       }
       return dropped;
@@ -143,32 +147,32 @@ namespace tasuki::console {
     void log_statistics(
         [[maybe_unused]] core::SchedulerInterface<Event>& scheduler) {
       for (std::size_t index = 0; index < N; ++index) {
-        [[maybe_unused]] const auto c = ports_[index].port.counters();
+        [[maybe_unused]] const auto c = streams_[index].stream.counters();
         TASUKI_LOG(scheduler, core::Level::info,
                    "console port{}: rx {} tx {} bytes, {}"
                    " dropped input bytes, {} dropped writes, {}"
                    " line errors, {} log lines dropped",
                    static_cast<unsigned>(index), c.rx_bytes, c.tx_bytes,
                    c.rx_dropped, c.tx_dropped, c.line_errors,
-                   ports_[index].lost_lines);
+                   streams_[index].lost_lines);
       }
     }
 
    private:
-    struct PortState {
-      PortState(Platform&, io::stream::Port handle)
-          : port(handle),
+    struct StreamState {
+      StreamState(Platform&, io::stream::Stream handle)
+          : stream(handle),
             display(this, [](void* context, std::string_view text) {
-              (void)static_cast<PortState*>(context)->port.write(text);
+              (void)static_cast<StreamState*>(context)->stream.write(text);
             }) {}
 
-      PortState(const PortState&) = delete;
-      PortState& operator=(const PortState&) = delete;
+      StreamState(const StreamState&) = delete;
+      StreamState& operator=(const StreamState&) = delete;
 
-      io::stream::Port port;
+      io::stream::Stream stream;
       Input input;
       LineDisplay display;
-      std::uint32_t session = 0, line_errors = 0;
+      std::uint32_t connection = 0, line_errors = 0;
       // Bytes of log lines lost since the last marker (Overflow::mark), and
       // lines lost in all.
       std::uint32_t lost_bytes = 0, lost_lines = 0;
@@ -207,27 +211,27 @@ namespace tasuki::console {
       std::size_t size_ = 0;
     };
 
-    static std::size_t Erase(const PortState& state) {
-      return state.port.echo() ? state.display.before_log_size() : 0;
+    static std::size_t Erase(const StreamState& state) {
+      return state.stream.echo() ? state.display.before_log_size() : 0;
     }
 
     // Writes whole pieces below the erase of a shown input line, then shows
     // the input line again.
     template <std::size_t Count>
-    static void Show(PortState& state,
+    static void Show(StreamState& state,
                      const std::array<std::string_view, Count>& pieces) {
-      if (state.port.echo()) {
+      if (state.stream.echo()) {
         state.display.before_log();
       }
-      (void)state.port.write(pieces);
-      if (state.port.echo()) {
+      (void)state.stream.write(pieces);
+      if (state.stream.echo()) {
         state.display.after_log();
       }
     }
 
-    static void Lose(PortState& state, std::size_t size) {
+    static void Lose(StreamState& state, std::size_t size) {
       ++state.lost_lines;
-      if (state.port.overflow() == io::stream::Overflow::mark) {
+      if (state.stream.overflow() == io::stream::Overflow::mark) {
         const std::uint32_t limit = 0xffffffffu - state.lost_bytes;
         state.lost_bytes +=
             size < limit ? static_cast<std::uint32_t>(size) : limit;
@@ -235,47 +239,47 @@ namespace tasuki::console {
     }
 
     template <std::size_t... I>
-    static std::array<PortState, N> Make(
-        Platform& platform, const std::array<io::stream::Port, N>& ports,
+    static std::array<StreamState, N> Make(
+        Platform& platform, const std::array<io::stream::Stream, N>& streams,
         std::index_sequence<I...>) {
-      return {PortState{platform, ports[I]}...};
+      return {StreamState{platform, streams[I]}...};
     }
 
-    // Tracks the port's session; false while nothing is connected.
-    static bool Connected(PortState& state) {
-      const auto session = state.port.session();
-      if (session != state.session) {
-        state.session = session;
+    // Tracks the stream's connection; false while nothing is connected.
+    static bool Connected(StreamState& state) {
+      const auto connection = state.stream.connection();
+      if (connection != state.connection) {
+        state.connection = connection;
         state.input.reset();
         state.display.reset();
         state.lost_bytes = 0;
-        state.line_errors = state.port.counters().line_errors;
+        state.line_errors = state.stream.counters().line_errors;
       }
-      return session != 0;
+      return connection != 0;
     }
 
-    static bool Poll(PortState& state, Line& line) {
+    static bool Poll(StreamState& state, Line& line) {
       if (!Connected(state)) {
         return false;
       }
       // A receive error on the port discards the line being typed.
-      const auto errors = state.port.counters().line_errors;
+      const auto errors = state.stream.counters().line_errors;
       if (errors != state.line_errors) {
         state.line_errors = errors;
         state.input.error();
       }
       std::size_t budget = 256;
       while (budget) {
-        const auto bytes = state.port.peek();
+        const auto bytes = state.stream.peek();
         if (bytes.empty()) {
           break;
         }
         const auto consumed = state.input.consume(
             bytes.first(bytes.size() < budget ? bytes.size() : budget), line);
-        state.port.consume(consumed.bytes);
+        state.stream.consume(consumed.bytes);
         budget -= consumed.bytes;
         if (consumed.complete) {
-          if (state.port.echo()) {
+          if (state.stream.echo()) {
             state.display.clear();
           }
           return true;
@@ -284,13 +288,13 @@ namespace tasuki::console {
           break;
         }
       }
-      if (state.port.echo()) {
+      if (state.stream.echo()) {
         state.display.show(state.input.preview());
       }
       return false;
     }
 
-    std::array<PortState, N> ports_;
+    std::array<StreamState, N> streams_;
     bool locations_ = true;
     std::size_t next_ = 0;
   };
@@ -303,39 +307,40 @@ namespace tasuki::console {
     using Base = Module<Console<Event, Platform, N>, Event>;
 
    public:
-    Console(Platform& platform, const std::array<io::stream::Port, N>& ports,
+    Console(Platform& platform,
+            const std::array<io::stream::Stream, N>& streams,
             const char* name = nullptr)
-        : Base(name), ports_(platform, ports) {}
+        : Base(name), streams_(platform, streams) {}
 
     // "terminal": an application's own command module may be "console".
     static constexpr const char* name() { return "terminal"; }
 
-    bool poll_line(Line& line) { return ports_.poll_line(line); }
+    bool poll_line(Line& line) { return streams_.poll_line(line); }
 
-    void output(const core::LogRecord& record) { ports_.output(record); }
+    void output(const core::LogRecord& record) { streams_.output(record); }
 
     bool ready(const core::LogRecord& record, bool pressed = false) {
-      return ports_.ready(record, pressed);
+      return streams_.ready(record, pressed);
     }
 
     std::uint32_t dropped_lines(std::size_t index) const {
-      return ports_.dropped_lines(index);
+      return streams_.dropped_lines(index);
     }
 
     // Show where warnings and errors were logged (" (file.cpp:123)" after the
     // message); on by default.
-    void locations(bool show) { ports_.locations(show); }
+    void locations(bool show) { streams_.locations(show); }
 
-    std::uint32_t take_dropped() { return ports_.take_dropped(); }
+    std::uint32_t take_dropped() { return streams_.take_dropped(); }
 
     void stop() {}
 
     void log_statistics(core::SchedulerInterface<Event>& scheduler) {
-      ports_.log_statistics(scheduler);
+      streams_.log_statistics(scheduler);
     }
 
    private:
-    PortSet<Platform, N> ports_;
+    StreamSet<Platform, N> streams_;
   };
 
 

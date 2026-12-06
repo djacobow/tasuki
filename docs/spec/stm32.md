@@ -281,7 +281,7 @@ the board-support modules that bind library modules to a board's hardware
 network wiring in `network.hpp`) live
 beside the board directories in `platform/stm32/boards/`. Both use namespace
 `tasuki::platform::stm32`.
-The console over byte-stream ports (`console::Console`, `console::PortSet`),
+The console over byte-stream ports (`console::Console`, `console::StreamSet`),
 the `console::Module` base and the input/output helpers live in `lib/console/`, namespace `tasuki::console`; the TCP listener
 stream is `net::TcpStream` (`lib/net/tcp_stream.h`). Library code depends on
 core/console/net and a consumer-supplied board contract, never on example

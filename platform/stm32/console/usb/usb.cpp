@@ -61,17 +61,17 @@ namespace tasuki::platform::stm32 {
     }
   }
 
-  // USB interrupt: drop output queued for the old session at once (as the
+  // USB interrupt: drop output queued for the old connection at once (as the
   // transfer it belonged to is gone); the task clears input at its next look.
   void UsbStream::reset() {
     output_.discard();
     reset_.store(true, std::memory_order_release);
   }
 
-  // A new session number when the device becomes ready (the host opened
+  // A new connection number when the device becomes ready (the host opened
   // the port) or the host reset it. Only a reset discards input: bytes the
-  // host sent right after opening belong to the new session.
-  std::uint32_t UsbStream::Session() {
+  // host sent right after opening belong to the new connection.
+  std::uint32_t UsbStream::Connection() {
     const bool ready = active_ && UsbDeviceReady();
     const bool reset = reset_.exchange(false, std::memory_order_acq_rel);
     if (reset) {
@@ -79,16 +79,16 @@ namespace tasuki::platform::stm32 {
       Resume();
     }
     if (!ready) {
-      session_ = 0;
+      connection_ = 0;
       return 0;
     }
-    if (session_ == 0 || reset) {
-      session_ = ++counter_ == 0 ? ++counter_ : counter_;
+    if (connection_ == 0 || reset) {
+      connection_ = ++counter_ == 0 ? ++counter_ : counter_;
     }
-    return session_;
+    return connection_;
   }
 
-  const io::stream::Port::Operations UsbStream::kOperations{
+  const io::stream::Stream::Operations UsbStream::kOperations{
       [](void* owner, std::size_t) { return Self(owner).rx_.peek(); },
       [](void* owner, std::size_t, std::size_t size) {
         Self(owner).rx_.consume(size);
@@ -96,7 +96,7 @@ namespace tasuki::platform::stm32 {
       },
       [](void* owner, std::size_t, std::span<const std::string_view> pieces) {
         auto& self = Self(owner);
-        if (self.Session() == 0) {
+        if (self.Connection() == 0) {
           return false;
         }
         for (const auto piece : pieces) {
@@ -105,10 +105,10 @@ namespace tasuki::platform::stm32 {
         return self.output_.flush() == core::Status::ok;
       },
       [](void* owner, std::size_t) {
-        return Self(owner).Session() ? Self(owner).output_.writable()
-                                     : std::size_t{0};
+        return Self(owner).Connection() ? Self(owner).output_.writable()
+                                        : std::size_t{0};
       },
-      [](void* owner, std::size_t) { return Self(owner).Session(); },
+      [](void* owner, std::size_t) { return Self(owner).Connection(); },
       [](void* owner, std::size_t) {
         auto& self = Self(owner);
         const auto tx = self.output_.counters();

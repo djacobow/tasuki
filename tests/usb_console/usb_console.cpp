@@ -20,7 +20,7 @@ namespace {
     return room;
   }
 
-  std::string Read(tasuki::io::stream::Port port) {
+  std::string Read(tasuki::io::stream::Stream port) {
     std::string text;
     for (auto bytes = port.peek(); !bytes.empty(); bytes = port.peek()) {
       text.append(bytes.data(), bytes.size());
@@ -60,12 +60,12 @@ TEST_CASE("USB callback routing borrows one live application-owned provider") {
   init_ok = true;
   tasuki::platform::stm32::UsbStream first(platform), second(platform);
   const auto port = first.stream();
-  CHECK(port.session() == 0);  // not started
+  CHECK(port.connection() == 0);  // not started
   REQUIRE(first.init() == tasuki::hal::Status::ok);
   REQUIRE(first.init() != tasuki::hal::Status::ok);
   REQUIRE(second.init() != tasuki::hal::Status::ok);
   CHECK(starts == 1);
-  const auto session = port.session();
+  const auto session = port.connection();
   CHECK(session != 0);
   Feed("first\n");
   CHECK(Read(port) == "first\n");
@@ -74,12 +74,12 @@ TEST_CASE("USB callback routing borrows one live application-owned provider") {
   // A host reset is a new session: input from the old one is gone.
   Feed("stale");
   UsbSessionReset();
-  CHECK(port.session() != session);
+  CHECK(port.connection() != session);
   Feed("fresh\n");
   CHECK(Read(port) == "fresh\n");
   // Unplugged: no session, nothing written.
   ready = false;
-  CHECK(port.session() == 0);
+  CHECK(port.connection() == 0);
   CHECK_FALSE(port.write("lost"));
   ready = true;
   first.deinit();
@@ -113,7 +113,7 @@ TEST_CASE(
   tasuki::platform::stm32::UsbStream usb(platform);
   REQUIRE(usb.init() == tasuki::hal::Status::ok);
   const auto port = usb.stream();
-  REQUIRE(port.session() != 0);
+  REQUIRE(port.connection() != 0);
   paused = false;
   resumes = 0;
   // 64-byte packets into the 512-byte ring: after the seventh there is still
@@ -141,7 +141,7 @@ TEST_CASE(
     Feed(packet);
   }
   UsbSessionReset();
-  CHECK(port.session() != 0);
+  CHECK(port.connection() != 0);
   CHECK_FALSE(paused);
   CHECK(resumes == 2);
   CHECK(port.counters().rx_dropped == 0);

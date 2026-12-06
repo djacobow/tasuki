@@ -17,7 +17,7 @@ namespace tasuki::net {
   // Call only from the same context as Service::poll(). Service must be
   // initialized first and outlive this object; stop the server before stopping
   // the service. A second client is reset. FIN/error/link loss discards the
-  // entire session.
+  // entire connection.
   class TcpServer {
    public:
     explicit TcpServer(Service& service, std::uint16_t port = 1000)
@@ -37,7 +37,7 @@ namespace tasuki::net {
 
     bool connected() const { return client_ != nullptr; }
 
-    std::uint32_t session() const { return session_; }
+    std::uint32_t connection() const { return connection_; }
 
     std::uint32_t dropped_output() const { return dropped_; }
 
@@ -53,7 +53,7 @@ namespace tasuki::net {
     void consume(std::size_t size);
     // Copy all pieces atomically, or drop the complete record. Disconnected
     // output is not retained. Accepted data is delivered only while this
-    // session survives.
+    // connection survives.
     bool write(std::span<const std::string_view> pieces);
 
    private:
@@ -66,7 +66,7 @@ namespace tasuki::net {
     std::array<char, 4096> rx_{};
     std::array<char, 8192> tx_{};
     std::size_t head_ = 0, received_ = 0, queued_ = 0;
-    std::uint32_t session_ = 0, dropped_ = 0;
+    std::uint32_t connection_ = 0, dropped_ = 0;
   };
 
 

@@ -1,7 +1,7 @@
 #pragma once
 
 // A host byte-stream provider for tests: input the test types, output it
-// can inspect, a bounded output buffer and sessions it controls.
+// can inspect, a bounded output buffer and connections it controls.
 
 #include <cstdint>
 #include <string>
@@ -16,12 +16,14 @@ namespace testing_streams {
     stream::Ring<64> input;
     std::string output;
     std::size_t capacity = 4096;  // output bytes accepted before writes fail
-    std::uint32_t session = 1;
+    std::uint32_t connection = 1;
     bool echo = true;
     stream::Delivery delivery{};
     stream::Counters counters{};
 
-    stream::Port port() { return {this, 0, echo ? &kEcho : &kQuiet, delivery}; }
+    stream::Stream stream() {
+      return {this, 0, echo ? &kEcho : &kQuiet, delivery};
+    }
 
     void type(std::string_view text) {
       for (const char c : text) {
@@ -31,7 +33,7 @@ namespace testing_streams {
 
     // A new connection: stale input is gone.
     void reconnect() {
-      ++session;
+      ++connection;
       input.clear();
     }
 
@@ -46,7 +48,7 @@ namespace testing_streams {
       for (const auto piece : pieces) {
         size += piece.size();
       }
-      if (self.session == 0 || self.output.size() + size > self.capacity) {
+      if (self.connection == 0 || self.output.size() + size > self.capacity) {
         ++self.counters.tx_dropped;
         return false;
       }
@@ -57,7 +59,7 @@ namespace testing_streams {
       return true;
     }
 
-    static constexpr stream::Port::Operations Make(bool echo) {
+    static constexpr stream::Stream::Operations Make(bool echo) {
       return {
           [](void* o, std::size_t) { return Self(o).input.peek(); },
           [](void* o, std::size_t, std::size_t n) { Self(o).input.consume(n); },
@@ -65,7 +67,7 @@ namespace testing_streams {
           [](void* o, std::size_t) {
             return Self(o).capacity - Self(o).output.size();
           },
-          [](void* o, std::size_t) { return Self(o).session; },
+          [](void* o, std::size_t) { return Self(o).connection; },
           [](void* o, std::size_t) {
             auto c = Self(o).counters;
             c.rx_dropped = Self(o).input.dropped();
@@ -74,12 +76,12 @@ namespace testing_streams {
           echo};
     }
 
-    static const stream::Port::Operations kEcho, kQuiet;
+    static const stream::Stream::Operations kEcho, kQuiet;
   };
 
-  inline const stream::Port::Operations FakeStream::kEcho =
+  inline const stream::Stream::Operations FakeStream::kEcho =
       FakeStream::Make(true);
-  inline const stream::Port::Operations FakeStream::kQuiet =
+  inline const stream::Stream::Operations FakeStream::kQuiet =
       FakeStream::Make(false);
 
 }  // namespace testing_streams

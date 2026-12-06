@@ -436,7 +436,7 @@ borrowed callback context; `BufferedOutput` manages bounded asynchronous output
 for UART DMA and USB. `Module<Derived, Event>` supplies the common 1 ms task,
 dropped-input reporting, command logging/dispatch, and source/subscriber
 registration. `Console<Event, Platform, N>` (module `terminal`) runs one console
-over up to four byte-stream ports through `PortSet`, with per-port line
+over up to four byte-stream ports through `StreamSet`, with per-port line
 collection and echo; the ports' providers keep their own session and transfer
 behavior.
 

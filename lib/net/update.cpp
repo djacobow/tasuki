@@ -17,8 +17,8 @@ namespace tasuki::net {
       return;
     }
     server_.poll();
-    if (server_.session() != session_) {
-      session_ = server_.session();
+    if (server_.connection() != connection_) {
+      connection_ = server_.connection();
       if (!engine_.reserved()) {
         engine_.abort();
       }

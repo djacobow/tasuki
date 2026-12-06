@@ -57,8 +57,8 @@ namespace tasuki::net {
 
    private:
     void Session() {
-      if (server_.session() != session_) {
-        session_ = server_.session();
+      if (server_.connection() != connection_) {
+        connection_ = server_.connection();
         if (transfer_.busy() || !transfer_.reply().empty()) {
           transfer_.disconnect();
         }
@@ -108,7 +108,7 @@ namespace tasuki::net {
     Platform& platform_;
     TcpServer server_;
     storage::FileTransfer transfer_;
-    std::uint32_t session_ = 0, failures_ = 0;
+    std::uint32_t connection_ = 0, failures_ = 0;
     bool stopping_ = false, stopped_ = false;
   };
 

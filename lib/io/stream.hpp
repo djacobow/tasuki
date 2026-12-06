@@ -45,33 +45,34 @@ namespace tasuki::io::stream {
   //   them (a log line is never split); false when they do not fit now.
   //   writable() is the most one write can take now; room_for(n) asks
   //   whether n bytes fit.
-  // Sessions: session() is 0 while nothing is connected, and a new value on
-  //   every connection, link reset or reconfiguration. Buffers are flushed
-  //   at a change, so a consumer seeing a new session starts afresh.
+  // Connections: connection() is 0 while nothing is connected, and a new
+  //   value on every connection, link reset or reconfiguration. Buffers are
+  //   flushed at a change, so a consumer seeing a new connection starts
+  //   afresh.
   // echo: the far end is a terminal that expects the device to echo what is
   //   typed (UART, USB); false where the client echoes locally (TCP).
   // lossy: output that finds no room is simply lost, as on a serial line
   //   nobody listens to, so consumers such as the console's log output do
   //   not wait for room here. Otherwise they wait (docs/spec/io.md).
-  // overflow: what a consumer that waits does with a line this port has no
+  // overflow: what a consumer that waits does with a line this stream has no
   //   room for once it can wait no longer (Overflow below).
   // Lifetime: the provider outlives every handle.
-  class Port {
+  class Stream {
    public:
     struct Operations {
       std::span<const char> (*peek)(void*, std::size_t);
       void (*consume)(void*, std::size_t, std::size_t);
       bool (*write)(void*, std::size_t, std::span<const std::string_view>);
       std::size_t (*writable)(void*, std::size_t);
-      std::uint32_t (*session)(void*, std::size_t);
+      std::uint32_t (*connection)(void*, std::size_t);
       Counters (*counters)(void*, std::size_t);
       bool echo;
     };
 
-    constexpr Port() = default;
+    constexpr Stream() = default;
 
-    constexpr Port(void* owner, std::size_t index, const Operations* operations,
-                   Delivery delivery = {})
+    constexpr Stream(void* owner, std::size_t index,
+                     const Operations* operations, Delivery delivery = {})
         : owner_(owner),
           index_(index),
           operations_(operations),
@@ -108,8 +109,8 @@ namespace tasuki::io::stream {
     // Whether one write() of this many bytes would be taken now.
     bool room_for(std::size_t bytes) const { return writable() >= bytes; }
 
-    std::uint32_t session() const {
-      return operations_ ? operations_->session(owner_, index_) : 0;
+    std::uint32_t connection() const {
+      return operations_ ? operations_->connection(owner_, index_) : 0;
     }
 
     Counters counters() const {
@@ -129,7 +130,7 @@ namespace tasuki::io::stream {
 
   // Input buffering from one interrupt (producer) to one task (consumer),
   // lock-free. push() never waits: a full ring drops the byte and counts it.
-  // clear() is the task's, at a session change, while the producer is idle
+  // clear() is the task's, at a connection change, while the producer is idle
   // or its stale bytes no longer matter.
   template <std::size_t N>
   class Ring {

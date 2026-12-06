@@ -3,7 +3,8 @@
 // clang-format off
 /* tasuki-io-binding/1
 # A TCP listener as a byte stream (net::TcpStream below): one client at a
-# time (a second is reset), a session per connection. One node per port.
+# time (a second is reset), a new connection number per client. One node per
+# port.
 compatible: tasuki/lwip-tcp
 description: A TCP listening port over the lwIP Ethernet service, as a byte stream.
 driver:
@@ -17,7 +18,7 @@ consumes:
 provides:
   stream:
     interface: stream
-    capabilities: {rx_buffer: 4096 bytes, tx_buffer: 8192 bytes, max_write: 8192 bytes, sessions: connections, echo: false}
+    capabilities: {rx_buffer: 4096 bytes, tx_buffer: 8192 bytes, max_write: 8192 bytes, connections: transient, echo: false}
 */
 // clang-format on
 
@@ -30,8 +31,8 @@ provides:
 namespace tasuki::net {
 
 
-  // net::TcpServer as an io::stream::Port. tick() runs the listener (lwIP
-  // task context, as the network service's poll). session() is 0 with no
+  // net::TcpServer as an io::stream::Stream. tick() runs the listener (lwIP
+  // task context, as the network service's poll). connection() is 0 with no
   // client, else the server's connection count; peek/consume/write map onto
   // the server's buffers (all-or-nothing writes). Clients echo locally, so
   // the port does not ask for device echo.
@@ -39,7 +40,7 @@ namespace tasuki::net {
    public:
     explicit TcpStream(std::uint16_t port) : server_(port) {}
 
-    io::stream::Port stream() { return {this, 0, &kOperations}; }
+    io::stream::Stream stream() { return {this, 0, &kOperations}; }
 
     void tick(std::uint64_t) { server_.poll(); }
 
@@ -50,14 +51,14 @@ namespace tasuki::net {
       return *static_cast<TcpStream*>(owner);
     }
 
-    static const io::stream::Port::Operations kOperations;
+    static const io::stream::Stream::Operations kOperations;
 
     TcpServer server_;
     std::uint64_t rx_bytes_ = 0, tx_bytes_ = 0;
     std::uint32_t tx_dropped_ = 0;
   };
 
-  inline const io::stream::Port::Operations TcpStream::kOperations{
+  inline const io::stream::Stream::Operations TcpStream::kOperations{
       [](void* owner, std::size_t) {
         return TcpStream::Self(owner).server_.peek();
       },
@@ -85,7 +86,7 @@ namespace tasuki::net {
       },
       [](void* owner, std::size_t) {
         auto& server = TcpStream::Self(owner).server_;
-        return server.connected() ? server.session() : 0u;
+        return server.connected() ? server.connection() : 0u;
       },
       [](void* owner, std::size_t) {
         const auto& self = TcpStream::Self(owner);

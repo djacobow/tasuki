@@ -35,7 +35,7 @@ namespace tasuki::net {
     TcpServer server_;
     update::Engine& engine_;
     update::Protocol protocol_;
-    std::uint32_t session_ = 0;
+    std::uint32_t connection_ = 0;
   };
 
 

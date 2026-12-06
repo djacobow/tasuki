@@ -36,7 +36,8 @@ namespace tasuki::io {
    public:
     static constexpr std::size_t kChunk = 512;
 
-    StreamBridge(const stream::Port& a, const stream::Port& b) : a_(a), b_(b) {}
+    StreamBridge(const stream::Stream& a, const stream::Stream& b)
+        : a_(a), b_(b) {}
 
     void tick(std::uint64_t) {
       a_to_b_ += Move(a_, b_);
@@ -48,13 +49,14 @@ namespace tasuki::io {
     std::uint64_t b_to_a() const { return b_to_a_; }
 
    private:
-    static std::size_t Move(const stream::Port& from, const stream::Port& to) {
+    static std::size_t Move(const stream::Stream& from,
+                            const stream::Stream& to) {
       std::size_t moved = 0;
       for (int i = 0; i < 4; ++i) {
         const auto bytes = from.peek();
         const std::size_t size =
             std::min({bytes.size(), to.writable(), kChunk});
-        if (size == 0 || to.session() == 0) {
+        if (size == 0 || to.connection() == 0) {
           break;
         }
         if (!to.write(std::string_view{bytes.data(), size})) {
@@ -66,7 +68,7 @@ namespace tasuki::io {
       return moved;
     }
 
-    stream::Port a_, b_;
+    stream::Stream a_, b_;
     std::uint64_t a_to_b_ = 0, b_to_a_ = 0;
   };
 

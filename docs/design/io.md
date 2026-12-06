@@ -132,7 +132,7 @@ generator for embedded firmware.
  │   sample periods, last good reading + age, stable IDs         │
  ├───────────────────────────────────────────────────────────────┤
  │ Channel interfaces (tasuki::io)                               │
- │   gpio::Line  gpio::Pin  analog::In  analog::Out  stream::Port│
+ │ gpio::Line gpio::Pin analog::In analog::Out stream::Stream    │
  ├───────────────────────────────────────────────────────────────┤
  │ Device layer: drivers and bridges (tasuki::drivers, io)       │
  │   Mcp3425  Nca9555  Mcp4728  RemoteBus  BitBangI2c            │
@@ -1518,7 +1518,7 @@ framing (the specification has what was built: [byte streams](../spec/io.md#byte
 the UARTs, the USB device and TCP listeners; consumers are consoles, serial
 device drivers and bridges, which never know which kind of port they have.
 
-### `io::stream::Port`
+### `io::stream::Stream`
 
 A copyable `{owner, index, ops}` handle, task context only. Providers buffer
 in their interrupts or network callbacks; nothing here waits.
@@ -1529,7 +1529,7 @@ in their interrupts or network callbacks; nothing here waits.
 | `consume(n)` | Releases `n` peeked bytes (and opens a TCP window). |
 | `write(pieces) -> bool` | Copies every piece before returning, or none: a log line or reply is never split. False when it does not fit (counted as a dropped frame). |
 | `writable() -> size_t` | Bytes that a write would accept now. |
-| `session() -> uint32` | 0 while nothing is connected; a new value on every connection, link reset or line reconfiguration. Buffers are flushed at a change, so a consumer that sees a new session starts afresh (a console resets its line editor). A UART is session 1 from init. |
+| `connection() -> uint32` | 0 while nothing is connected; a new value on every connection, link reset or line reconfiguration. Buffers are flushed at a change, so a consumer that sees a new session starts afresh (a console resets its line editor). A UART is session 1 from init. |
 | `configure(LineSettings)` | Baud, data bits, parity, stop bits; only where the provider declares `configurable`. Not built yet. |
 | `counters()` | Bytes in and out, dropped input bytes, dropped output frames, line errors (framing, overrun, parity). |
 | `echo() -> bool` | Whether the far end is a terminal that expects device echo (added while building). |
@@ -1542,7 +1542,7 @@ capabilities a later UART provider can add.
 
 `stream` is **exclusive**: one consumer per port. Its capabilities are
 `rx_buffer` and `tx_buffer` (information), `max_write` (largest atomic
-write), `sessions` (`fixed` for a UART, `connections` for USB and TCP),
+write), `connections` (`fixed` for a UART, `transient` for USB and TCP),
 `echo` (the far end is a terminal expecting device echo), and for UARTs
 `baud`; a `configurable` capability would come with `configure()`.
 Consumers require buffer sizes, a `max_write` and, for devices, a baud.
@@ -1586,7 +1586,7 @@ built from a generated device handle (decided with the user). The
 description still has a `tasuki/console` node: it has no driver, so it gets
 no member, but the checker sees it consume its ports (a stream port has one
 consumer) and the graph shows it. For it, `io.hpp` adds a data member,
-`std::array<io::stream::Port, N> console_ports{usart3.stream(), tcp1000.stream()}`,
+`std::array<io::stream::Stream, N> console_ports{usart3.stream(), tcp1000.stream()}`,
 listing the present ports, and the composition builds `Console terminal{platform,
 io.console_ports}`. Which ports a build has is decided in one place, the
 description (`when:` on the `uart`, `usb` and `tcp` features); the meson
@@ -1900,7 +1900,7 @@ hardware validation stated explicitly per [AGENTS.md](../../AGENTS.md).
    - Then a served SPI bus, if a SPI device is available on the serving board
      (not built).
 6. **Byte streams.**
-   - The `stream` interface and `io::stream::Port`; UART, USB CDC and TCP
+   - The `stream` interface and `io::stream::Stream`; UART, USB CDC and TCP
      providers; one console over any ports; `tasuki/stream-bridge`. See
      [byte streams](#runtime-byte-streams).
 

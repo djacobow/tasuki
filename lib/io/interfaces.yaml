@@ -125,7 +125,7 @@ interfaces:
       rx_buffer: {type: information, description: Input buffered before bytes drop.}
       tx_buffer: {type: information}
       max_write: {type: information, description: Largest atomic write.}
-      sessions: {type: enum, values: [fixed, connections], description: "fixed: always connected (a UART); connections: sessions come and go."}
+      connections: {type: enum, values: [fixed, transient], description: "fixed: always connected (a UART); transient: connections come and go."}
       baud: {type: frequency, description: UARTs only.}
       echo: {type: bool, description: The far end is a terminal expecting device echo.}
     requirements:
