@@ -645,20 +645,33 @@ does not fit; `writable()`, the most one write takes now, and `room_for(n)`;
 `session()`, 0 while nothing is connected and a new value on every connection
 or reset, when buffers are flushed; `counters()` (bytes each way, dropped input
 bytes, dropped writes, line errors); `echo()`, whether the far end is a
-terminal that expects device echo; and `lossy()`.
+terminal that expects device echo; and the node's delivery policy, `lossy()`
+and `overflow()` (IO-015-03).
 
-<a name="io-015-03" href="#io-015-03">IO-015-03</a> Log lines wait for room. The console delivers a log record only when every
-connected port has room for the whole line (plus the erase of a shown input
-line), so a burst waits in the logger's queue instead of being dropped at a
-port, and only a full queue drops records. The slowest connected port sets the
-rate for all of them, and a connected far end that never reads (a host that
-opens the USB port but does not read it) stops log output on every port. A
-port whose node sets `lossy: true` behaves like a serial line nobody may be
-listening to: the console does not wait for it, and a line that finds no room
-there is dropped and counted as a dropped write. The UART and USB bindings
-take `lossy` (default false); the H503 and H533 bench fixtures set it on the
-UART, which their suites do not read. Providers' transfer completion notifies
-the platform, so held records go out as soon as room appears.
+<a name="io-015-03" href="#io-015-03">IO-015-03</a> Log lines wait for room, until the log queue is nearly full. The console
+delivers a log record only when every connected port has room for the whole
+line (plus the erase of a shown input line and any pending drop marker), so a
+burst waits in the logger's queue instead of being dropped at a port. Once the
+queue has less than an eighth of its records free (at least one), so that new
+records are about to be dropped, each port's `overflow` policy
+(`io::stream::Overflow`) decides whether it still holds the oldest record back.
+Jobs (listings such as `help`) stop a quarter short of full, so they alone
+never cause a spill:
+
+| ID | `overflow` | While the log queue is nearly full, a line the port has no room for |
+| --- | --- | --- |
+| <a name="io-015-11" href="#io-015-11">IO-015-11</a> | `hold` | is waited for: the logger drops new records instead, on every port. The slowest port sets the rate for all of them, and a far end that never reads (a host that opens the USB port but does not read it) stops log output everywhere. |
+| <a name="io-015-12" href="#io-015-12">IO-015-12</a> | `drop` | is dropped on this port only; ports with room still get it. |
+| <a name="io-015-13" href="#io-015-13">IO-015-13</a> | `mark` (default) | is dropped like `drop`, and the port then writes `<< N bytes dropped >>` (N counting the lost lines' bytes) as soon as it has room, before the next line or, with no next line, at the console's next input poll. |
+
+<a name="io-015-14" href="#io-015-14">IO-015-14</a> A port whose node sets `lossy: true` behaves like a serial line nobody may be
+listening to: the console never waits for it, and a line that finds no room
+there is dropped as `overflow` says (`hold` drops quietly). Each port's lost
+lines are counted and shown by `board stats` ("log lines dropped"). The UART
+and USB bindings take `lossy` (default false) and `overflow` (default `mark`);
+the H503 and H533 bench fixtures set `lossy` on the UART, which their suites do
+not read. Providers' transfer completion notifies the platform, so held records
+go out as soon as room appears.
 `io::stream::Ring<N>` is the interrupt-to-task input buffer providers use: a
 full ring drops and counts, never blocks.
 

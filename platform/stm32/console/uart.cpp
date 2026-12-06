@@ -12,8 +12,8 @@ namespace tasuki::platform::stm32 {
     return board::StartTransmit(bytes, size);
   }
 
-  UartStream::UartStream(Platform& platform, bool lossy)
-      : lossy_(lossy), output_(platform, driver_, board::tx_storage) {}
+  UartStream::UartStream(Platform& platform, io::stream::Delivery delivery)
+      : delivery_(delivery), output_(platform, driver_, board::tx_storage) {}
 
   hal::Status UartStream::init() {
     if (active_uart || attempted_) {
@@ -105,12 +105,6 @@ namespace tasuki::platform::stm32 {
       },
       true};
 
-  // Defined after kOperations in this file, so it is initialized first.
-  const io::stream::Port::Operations UartStream::kLossyOperations = [] {
-    auto operations = UartStream::kOperations;
-    operations.lossy = true;
-    return operations;
-  }();
 
 }  // namespace tasuki::platform::stm32
 

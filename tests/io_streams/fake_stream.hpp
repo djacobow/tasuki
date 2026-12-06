@@ -18,12 +18,10 @@ namespace testing_streams {
     std::size_t capacity = 4096;  // output bytes accepted before writes fail
     std::uint32_t session = 1;
     bool echo = true;
-    bool lossy = false;  // with echo
+    stream::Delivery delivery{};
     stream::Counters counters{};
 
-    stream::Port port() {
-      return {this, 0, lossy ? &kLossy : echo ? &kEcho : &kQuiet};
-    }
+    stream::Port port() { return {this, 0, echo ? &kEcho : &kQuiet, delivery}; }
 
     void type(std::string_view text) {
       for (const char c : text) {
@@ -59,8 +57,7 @@ namespace testing_streams {
       return true;
     }
 
-    static constexpr stream::Port::Operations Make(bool echo,
-                                                   bool lossy = false) {
+    static constexpr stream::Port::Operations Make(bool echo) {
       return {
           [](void* o, std::size_t) { return Self(o).input.peek(); },
           [](void* o, std::size_t, std::size_t n) { Self(o).input.consume(n); },
@@ -74,18 +71,15 @@ namespace testing_streams {
             c.rx_dropped = Self(o).input.dropped();
             return c;
           },
-          echo,
-          lossy};
+          echo};
     }
 
-    static const stream::Port::Operations kEcho, kQuiet, kLossy;
+    static const stream::Port::Operations kEcho, kQuiet;
   };
 
   inline const stream::Port::Operations FakeStream::kEcho =
       FakeStream::Make(true);
   inline const stream::Port::Operations FakeStream::kQuiet =
       FakeStream::Make(false);
-  inline const stream::Port::Operations FakeStream::kLossy =
-      FakeStream::Make(true, true);
 
 }  // namespace testing_streams

@@ -66,8 +66,33 @@ namespace tasuki::core {
 
     std::string_view view() const { return {bytes_.data(), size_}; }
 
+    // view().size() without formatting (a subscriber's room check).
+    static std::size_t size(const LogRecord& record) {
+      if (!record.location.file) {
+        return 0;
+      }
+      std::size_t file = 0;
+      while (record.location.file[file]) {
+        ++file;
+      }
+      // " (" file ":" line ")", cut to the storage like format_to.
+      const std::size_t full = file + Digits(record.location.line) + 4;
+      return full < kCapacity ? full : kCapacity - 1;
+    }
+
    private:
-    std::array<char, 64> bytes_{};
+    static constexpr std::size_t kCapacity = 64;
+
+    static std::size_t Digits(std::uint32_t value) {
+      std::size_t digits = 1;
+      while (value >= 10) {
+        value /= 10;
+        ++digits;
+      }
+      return digits;
+    }
+
+    std::array<char, kCapacity> bytes_{};
     std::size_t size_ = 0;
   };
 
@@ -117,6 +142,21 @@ namespace tasuki::core {
     }
 
     std::string_view view() const { return {bytes_.data(), size_}; }
+
+    // view().size() without formatting (a subscriber's room check):
+    // "[" days ":hh:mm:ss.mmm] L " (days at least three digits), the
+    // context column and ": ".
+    static std::size_t size(const LogRecord& record) {
+      constexpr Time kThousandDays = Time{1000} * 24 * 3600 * 1000000;
+      std::size_t days = 3;
+      if (record.timestamp >= kThousandDays) {
+        for (auto count = record.timestamp / (kThousandDays / 1000);
+             count >= 1000; count /= 10) {
+          ++days;
+        }
+      }
+      return days + 18 + ContextWidth + 2;
+    }
 
    private:
     std::array<char, ContextWidth + 40> bytes_{};

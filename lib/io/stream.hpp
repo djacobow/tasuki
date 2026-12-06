@@ -20,6 +20,20 @@ namespace tasuki::io::stream {
     std::uint32_t line_errors = 0;  // framing, overrun, parity
   };
 
+  // What the console does with a log line a port has no room for once the
+  // logger's queue is nearly full (docs/spec/io.md, IO-015-03). hold: keep
+  // waiting; the logger drops new records instead, on every port. drop: drop
+  // the line on this port only and deliver it to the others. mark: drop it
+  // like drop, then, when there is room, write "<< N bytes dropped >>" where
+  // the lines were.
+  enum class Overflow : std::uint8_t { hold, drop, mark };
+
+  // A port's delivery policy, set by its node (`lossy`, `overflow`).
+  struct Delivery {
+    bool lossy = false;
+    Overflow overflow = Overflow::mark;
+  };
+
   // A byte stream as a copyable, non-owning handle.
   //
   // Admission: task context only. Providers buffer input in their interrupts
@@ -39,6 +53,8 @@ namespace tasuki::io::stream {
   // lossy: output that finds no room is simply lost, as on a serial line
   //   nobody listens to, so consumers such as the console's log output do
   //   not wait for room here. Otherwise they wait (docs/spec/io.md).
+  // overflow: what a consumer that waits does with a line this port has no
+  //   room for once it can wait no longer (Overflow below).
   // Lifetime: the provider outlives every handle.
   class Port {
    public:
@@ -50,13 +66,16 @@ namespace tasuki::io::stream {
       std::uint32_t (*session)(void*, std::size_t);
       Counters (*counters)(void*, std::size_t);
       bool echo;
-      bool lossy = false;
     };
 
     constexpr Port() = default;
 
-    constexpr Port(void* owner, std::size_t index, const Operations* operations)
-        : owner_(owner), index_(index), operations_(operations) {}
+    constexpr Port(void* owner, std::size_t index, const Operations* operations,
+                   Delivery delivery = {})
+        : owner_(owner),
+          index_(index),
+          operations_(operations),
+          delivery_(delivery) {}
 
     std::span<const char> peek() const {
       return operations_ ? operations_->peek(owner_, index_)
@@ -82,7 +101,9 @@ namespace tasuki::io::stream {
       return operations_ ? operations_->writable(owner_, index_) : 0;
     }
 
-    bool lossy() const { return operations_ && operations_->lossy; }
+    bool lossy() const { return delivery_.lossy; }
+
+    Overflow overflow() const { return delivery_.overflow; }
 
     // Whether one write() of this many bytes would be taken now.
     bool room_for(std::size_t bytes) const { return writable() >= bytes; }
@@ -103,6 +124,7 @@ namespace tasuki::io::stream {
     void* owner_ = nullptr;
     std::size_t index_ = 0;
     const Operations* operations_ = nullptr;
+    Delivery delivery_{};
   };
 
   // Input buffering from one interrupt (producer) to one task (consumer),

@@ -79,20 +79,25 @@ namespace tasuki::core {
     }
 
     // Whether the oldest record can be delivered now: one is queued and every
-    // subscriber with a ready check can take it. A record nobody is ready
-    // for stays queued; a full queue then drops new records (counted), so
-    // that is the one place logs spill. Call outside the scheduler guard.
+    // subscriber with a ready check can take it. A record a subscriber is not
+    // ready for stays queued; once the queue is nearly full, subscribers are
+    // told so (pressed) and may take it by dropping it on their slow outputs
+    // (Subscriber). A full queue drops new records (counted). Call outside
+    // the scheduler guard.
     bool ready() {
       Stored record;
+      bool pressed = false;
       {
         Guard guard(platform_);
         if (records_.peek(record) != Status::ok) {
           return false;
         }
+        pressed = Capacity - records_.size() < kPressedRoom;
       }
       const LogRecord view = View(record);
       for (const auto& subscriber : subscribers_.items) {
-        if (subscriber.ready && !subscriber.ready(subscriber.context, view)) {
+        if (subscriber.ready &&
+            !subscriber.ready(subscriber.context, view, pressed)) {
           return false;
         }
       }
@@ -153,6 +158,13 @@ namespace tasuki::core {
     }
 
     static constexpr std::size_t capacity() { return Capacity; }
+
+    // Pressed below this much room: an eighth of the queue, at least one
+    // record. New records keep some room while held ones spill, and jobs,
+    // which stop a quarter short of full (core/schedule/job.hpp), never
+    // press the queue by themselves.
+    static constexpr std::size_t kPressedRoom =
+        Capacity / 8 > 0 ? Capacity / 8 : 1;
 
     // Return a synchronized copy; the caller owns the result.
     LogCounters counters() {

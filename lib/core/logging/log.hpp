@@ -86,11 +86,15 @@ namespace tasuki::core {
   // logger. Delivery occurs in scheduler context, never synchronously from the
   // log caller. The optional ready check says whether write() could take this
   // record whole now; while any subscriber says no, the record stays queued.
-  // It must not write, and must say yes to a record it could never take.
+  // Its flag (pressed) is true while the logger's queue is nearly full, so
+  // new records are about to be dropped: a subscriber that may drop this
+  // record on some of its outputs (a console port's overflow policy) says yes
+  // then, and its write() drops it there. It must not write, and must say yes
+  // to a record it could never take.
   struct Subscriber {
     void* context;
     void (*write)(void*, const LogRecord&);
-    bool (*ready)(void*, const LogRecord&) = nullptr;
+    bool (*ready)(void*, const LogRecord&, bool pressed) = nullptr;
   };
 
   // Constructor arguments determine subscriber storage at compile time.

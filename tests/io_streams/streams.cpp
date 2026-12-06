@@ -126,7 +126,7 @@ TEST_CASE("a log line that does not fit is dropped whole") {
                                                                {uart.port()}};
   console.output(Record("a message longer than ten bytes"));
   CHECK(uart.output.empty());  // never a fragment
-  CHECK(uart.counters.tx_dropped == 1);
+  CHECK(console.dropped_lines(0) == 1);
 }
 
 TEST_CASE("ports are polled round robin, one line per tick") {
@@ -232,7 +232,7 @@ TEST_CASE("the console is ready for a record only when every port has room") {
 TEST_CASE("a lossy port never holds records back and drops what does not fit") {
   test::Fake platform;
   FakeStream uart, usb;
-  usb.lossy = true;
+  usb.delivery.lossy = true;
   usb.capacity = 0;  // a host that is not reading
   tasuki::console::Console<test::Event, test::Fake, 2> console{
       platform, {uart.port(), usb.port()}};
@@ -241,5 +241,76 @@ TEST_CASE("a lossy port never holds records back and drops what does not fit") {
   console.output(record);
   CHECK(uart.output.ends_with("hello\r\n"));
   CHECK(usb.output.empty());
-  CHECK(usb.counters.tx_dropped == 1);
+  CHECK(console.dropped_lines(1) == 1);
+}
+
+// IO-015-03, IO-015-11..13: what a port without room does once the log
+// queue is full.
+TEST_CASE("a full log queue spills past ports that may drop, not hold ones") {
+  test::Fake platform;
+  FakeStream usb, uart;
+  uart.delivery.overflow = tasuki::io::stream::Overflow::drop;
+  tasuki::console::Console<test::Event, test::Fake, 2> console{
+      platform, {usb.port(), uart.port()}};
+  const auto record = Record("hello");
+  uart.capacity = 0;                          // the slow port is busy
+  CHECK_FALSE(console.ready(record, false));  // room may come: wait
+  CHECK(console.ready(record, true));         // the queue is full: spill
+  console.output(record);
+  CHECK(usb.output.ends_with("hello\r\n"));
+  CHECK(uart.output.empty());
+  CHECK(console.dropped_lines(1) == 1);
+  uart.capacity = 4096;
+  console.output(Record("next"));
+  CHECK(uart.output.ends_with(": next\r\n"));
+  CHECK(uart.output.find("dropped") == std::string::npos);  // quietly
+  // A hold port waits even then; the logger drops new records instead.
+  uart.delivery.overflow = tasuki::io::stream::Overflow::hold;
+  tasuki::console::Console<test::Event, test::Fake, 2> holding{
+      platform, {usb.port(), uart.port()}};
+  uart.capacity = uart.output.size();
+  CHECK_FALSE(holding.ready(record, true));
+}
+
+TEST_CASE("a marking port says how many bytes it dropped once it has room") {
+  test::Fake platform;
+  FakeStream usb, uart;
+  uart.echo = false;
+  REQUIRE(uart.delivery.overflow == tasuki::io::stream::Overflow::mark);
+  tasuki::console::Console<test::Event, test::Fake, 2> console{
+      platform, {usb.port(), uart.port()}};
+  const auto first = Record("first");
+  console.output(first);
+  const auto line = uart.output.size();
+  uart.output.clear();
+  uart.capacity = 0;
+  CHECK(console.ready(first, true));
+  console.output(first);
+  console.output(Record("other"));
+  CHECK(uart.output.empty());
+  CHECK(console.dropped_lines(1) == 2);
+  const std::string marker =
+      "<< " + std::to_string(2 * line) + " bytes dropped >>\r\n";
+  // The marker goes before the next line, and both need room.
+  uart.capacity = line;
+  CHECK_FALSE(console.ready(first, false));
+  uart.capacity = marker.size() + line;
+  CHECK(console.ready(first, false));
+  console.output(Record("third"));
+  CHECK(uart.output.starts_with(marker));
+  CHECK(uart.output.ends_with(": third\r\n"));
+  // With no further log line, polling writes the marker once there is room.
+  uart.output.clear();
+  uart.capacity = 0;
+  console.output(Record("fifth"));  // as long as "first"
+  tasuki::console::Line typed;
+  CHECK_FALSE(console.poll_line(typed));
+  CHECK(uart.output.empty());
+  uart.capacity = 4096;
+  CHECK_FALSE(console.poll_line(typed));
+  const std::string single =
+      "<< " + std::to_string(line) + " bytes dropped >>\r\n";
+  CHECK(uart.output == single);
+  CHECK_FALSE(console.poll_line(typed));
+  CHECK(uart.output == single);  // once
 }

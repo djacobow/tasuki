@@ -270,7 +270,9 @@ clocks remain enabled during shallow sleep. RX still uses one-byte interrupts.
 Output never waits for space: a complete display/log frame (up to 768 bytes) is
 dropped if it cannot fit. Transfer errors discard queued output with uncertain
 progress. `board stats` reports each console port's received and sent bytes,
-dropped input bytes, dropped writes, and line errors.
+dropped input bytes, dropped writes, line errors, and log lines dropped for
+lack of room (what a port does then is its `overflow` policy,
+[IO-015-03](../spec/io.md#io-015-03)).
 Both boards leave HAL's half-transfer interrupt enabled. Do not disable it by
 rewriting the DMA control register after starting a transfer: hardware can clear
 `EN` between the read and write, and the stale write can restart an exhausted

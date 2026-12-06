@@ -346,12 +346,18 @@ namespace tasuki::core {
         Job* job = nullptr;
         // Subscriber ready checks run here, outside the guard. Only this loop
         // removes records and room only grows meanwhile, so a true answer
-        // still holds when the record is delivered below.
+        // still holds when the record is delivered below. They format the
+        // oldest record, so they run only when the logger could take this
+        // turn: with a task or event due, that runs instead (and this pass
+        // does not idle), and checking every pass would slow every task while
+        // a record is held, keeping tasks due and the logger from its turn.
         bool log_ready = false;
         [[maybe_unused]] bool log_held = false;
         if constexpr (kHasLogging) {
-          log_ready = logging_.ready();
-          log_held = !log_ready && !logging_.empty();
+          if (!ForegroundDue()) {
+            log_ready = logging_.ready();
+            log_held = !log_ready && !logging_.empty();
+          }
         }
         Time scheduled = 0;
         std::uint64_t generation = 0;
@@ -705,6 +711,25 @@ namespace tasuki::core {
     struct Frame {
       Time nested = 0;
     };
+
+    // Whether a normal task or an event is due, so this pass runs it rather
+    // than a background turn. Takes the guard.
+    bool ForegroundDue() {
+      Guard guard(platform_);
+      const Time now = platform_.now();
+      for (std::size_t index = 0; index < kTasks; ++index) {
+        if (tasks_[index].task_class == TaskClass::normal &&
+            tasks_[index].active && tasks_[index].due <= now) {
+          return true;
+        }
+      }
+      for (std::size_t index = 0; index < event_count_; ++index) {
+        if (events_[index].due <= now) {
+          return true;
+        }
+      }
+      return false;
+    }
 
     // Caller holds the guard. Slot kTasks represents the logger, eligible when
     // its oldest record is ready for every subscriber, and kJobSlot the active

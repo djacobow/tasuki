@@ -12,13 +12,14 @@ description: The board's console USART as a byte stream; RX interrupt per byte, 
 driver:
   type: tasuki::platform::stm32::UartStream
   header: platform/stm32/console/uart.hpp
-  init: "{platform, $lossy}"
+  init: "{platform, {$lossy, tasuki::io::stream::Overflow::$overflow}}"
 properties:
   instance: {type: instance, required: true, enum: [USART2, USART3]}
   tx: {type: pin, required: true}
   rx: {type: pin, required: true}
   baud: {type: frequency, required: true, description: Line rate in baud (symbols per second).}
   lossy: {type: bool, default: false, description: "Like a serial line nobody may be listening to: log output that finds no room is lost, instead of holding every console port's logs to this line's rate."}
+  overflow: {type: enum, values: [hold, drop, mark], default: mark, description: "What happens to a log line this port has no room for once the log queue is nearly full: hold (wait; the logger drops new records on every port), drop (lost here only), mark (lost here, then \"<< N bytes dropped >>\" when there is room)."}
 provides:
   stream:
     interface: stream
@@ -43,8 +44,9 @@ namespace tasuki::platform::stm32 {
   // HAL's callbacks have no context. DMA storage is board-owned.
   class UartStream final {
    public:
-    // lossy: see the `lossy` property above and io::stream::Port.
-    explicit UartStream(Platform& platform, bool lossy = false);
+    // delivery: the `lossy` and `overflow` properties above
+    // (io::stream::Delivery).
+    explicit UartStream(Platform& platform, io::stream::Delivery delivery = {});
 
     ~UartStream() { deinit(); }
 
@@ -53,9 +55,7 @@ namespace tasuki::platform::stm32 {
 
     static constexpr const char* name() { return "uart"; }
 
-    io::stream::Port stream() {
-      return {this, 0, lossy_ ? &kLossyOperations : &kOperations};
-    }
+    io::stream::Port stream() { return {this, 0, &kOperations, delivery_}; }
 
     hal::Status init();
     void deinit();
@@ -78,9 +78,9 @@ namespace tasuki::platform::stm32 {
 
     void StartReceive();
 
-    static const io::stream::Port::Operations kOperations, kLossyOperations;
+    static const io::stream::Port::Operations kOperations;
 
-    bool lossy_;
+    io::stream::Delivery delivery_;
     Driver driver_;
     io::stream::Ring<1024> rx_;
     console::BufferedOutput<Platform, Driver, board::kTxCapacity> output_;
@@ -115,7 +115,9 @@ namespace tasuki::platform::stm32 {
 
     void output(const core::LogRecord& record) { ports_.output(record); }
 
-    bool ready(const core::LogRecord& record) { return ports_.ready(record); }
+    bool ready(const core::LogRecord& record, bool pressed) {
+      return ports_.ready(record, pressed);
+    }
 
     std::uint32_t take_dropped() { return ports_.take_dropped(); }
 

@@ -30,7 +30,9 @@ namespace tasuki::console {
   // CDC, TCP, ...; docs/spec/io.md "Byte streams"), without the module:
   // Console below, and standalone consoles that own their port, wrap it.
   //
-  // Every log line goes to every connected port, written atomically. Each
+  // Every log line goes to every connected port, written atomically; a port
+  // that cannot take it loses it as its overflow policy allows
+  // (io::stream::Overflow), and the console waits for the others. Each
   // port has its own line collection and, where the far end is a terminal
   // (Port::echo), its own echo of the line being typed, kept below
   // asynchronous log output. A port whose session changes (a TCP or USB
@@ -46,9 +48,21 @@ namespace tasuki::console {
     PortSet(const PortSet&) = delete;
     PortSet& operator=(const PortSet&) = delete;
 
+    // Also writes each pending dropped-bytes marker once its port has room,
+    // so the gap shows even when no further log lines come.
     bool poll_line(Line& line) {
       if constexpr (N == 0) {
         return false;
+      }
+      for (auto& state : ports_) {
+        if (state.lost_bytes && Connected(state)) {
+          const Marker marker(state.lost_bytes);
+          const std::array<std::string_view, 1> pieces{marker.view()};
+          if (state.port.room_for(Erase(state) + marker.view().size())) {
+            Show(state, pieces);
+            state.lost_bytes = 0;
+          }
+        }
       }
       for (std::size_t n = 0; n < N; ++n) {
         const std::size_t index = next_ + n < N ? next_ + n : next_ + n - N;
@@ -60,45 +74,58 @@ namespace tasuki::console {
       return false;
     }
 
+    // Writes the record to every connected port with room for it, after
+    // the marker of lines that port lost before (Overflow::mark). A port
+    // without room loses the line (ready() decides when that may happen).
     void output(const core::LogRecord& record) {
       core::LogPrefix prefix(record);
       const core::LogLocation location(record);
-      const std::array<std::string_view, 4> pieces{
-          prefix.view(), record.message,
-          locations_ ? location.view() : std::string_view{}, "\r\n"};
+      const std::string_view where =
+          locations_ ? location.view() : std::string_view{};
+      const std::size_t size =
+          prefix.view().size() + record.message.size() + where.size() + 2;
       for (auto& state : ports_) {
         if (!Connected(state)) {
           continue;
         }
-        if (state.port.echo()) {
-          state.display.before_log();
+        const Marker marker(state.lost_bytes);
+        if (!state.port.room_for(Erase(state) + marker.view().size() + size)) {
+          Lose(state, size);
+          continue;
         }
-        (void)state.port.write(pieces);
-        if (state.port.echo()) {
-          state.display.after_log();
-        }
+        const std::array<std::string_view, 5> pieces{
+            marker.view(), prefix.view(), record.message, where, "\r\n"};
+        Show(state, pieces);
+        state.lost_bytes = 0;
       }
     }
 
-    // Whether every connected port has room for this whole record now (the
-    // log subscriber's ready check). Unconnected and lossy ports never hold
-    // logs back.
-    bool ready(const core::LogRecord& record) {
-      core::LogPrefix prefix(record);
-      const core::LogLocation location(record);
-      const std::size_t size = prefix.view().size() + record.message.size() +
-                               (locations_ ? location.view().size() : 0) + 2;
+    // The log subscriber's ready check: whether every connected port has
+    // room for this whole record now, with the erase of a shown input line
+    // and any pending dropped-bytes marker. Unconnected and lossy ports
+    // never hold logs back, and while the log queue is nearly full (pressed)
+    // only ports whose overflow policy is hold do (io::stream::Overflow).
+    bool ready(const core::LogRecord& record, bool pressed = false) {
+      // Sizes without formatting: the scheduler asks this often.
+      const std::size_t size =
+          core::LogPrefix<>::size(record) + record.message.size() +
+          (locations_ ? core::LogLocation::size(record) : 0) + 2;
       for (auto& state : ports_) {
-        if (state.port.session() == 0 || state.port.lossy()) {
+        if (state.port.session() == 0 || state.port.lossy() ||
+            (pressed && state.port.overflow() != io::stream::Overflow::hold)) {
           continue;
         }
-        const std::size_t erase =
-            state.port.echo() ? state.display.before_log_size() : 0;
-        if (!state.port.room_for(erase + size)) {
+        const Marker marker(state.lost_bytes);
+        if (!state.port.room_for(Erase(state) + marker.view().size() + size)) {
           return false;
         }
       }
       return true;
+    }
+
+    // Log lines port `index` has lost for lack of room since startup.
+    std::uint32_t dropped_lines(std::size_t index) const {
+      return index < N ? ports_[index].lost_lines : 0;
     }
 
     // Show records' source locations after the message (on by default).
@@ -120,9 +147,10 @@ namespace tasuki::console {
         TASUKI_LOG(scheduler, core::Level::info,
                    "console port{}: rx {} tx {} bytes, {}"
                    " dropped input bytes, {} dropped writes, {}"
-                   " line errors",
+                   " line errors, {} log lines dropped",
                    static_cast<unsigned>(index), c.rx_bytes, c.tx_bytes,
-                   c.rx_dropped, c.tx_dropped, c.line_errors);
+                   c.rx_dropped, c.tx_dropped, c.line_errors,
+                   ports_[index].lost_lines);
       }
     }
 
@@ -141,7 +169,70 @@ namespace tasuki::console {
       Input input;
       LineDisplay display;
       std::uint32_t session = 0, line_errors = 0;
+      // Bytes of log lines lost since the last marker (Overflow::mark), and
+      // lines lost in all.
+      std::uint32_t lost_bytes = 0, lost_lines = 0;
     };
+
+    // "<< N bytes dropped >>" and a line end, or nothing for N = 0.
+    class Marker {
+     public:
+      explicit Marker(std::uint32_t bytes) {
+        if (bytes == 0) {
+          return;
+        }
+        std::array<char, 10> digits{};
+        std::size_t count = 0;
+        do {
+          digits[count++] = static_cast<char>('0' + bytes % 10);
+          bytes /= 10;
+        } while (bytes);
+        Append("<< ");
+        while (count) {
+          text_[size_++] = digits[--count];
+        }
+        Append(" bytes dropped >>\r\n");
+      }
+
+      std::string_view view() const { return {text_.data(), size_}; }
+
+     private:
+      void Append(std::string_view piece) {
+        for (const char c : piece) {
+          text_[size_++] = c;
+        }
+      }
+
+      std::array<char, 40> text_{};
+      std::size_t size_ = 0;
+    };
+
+    static std::size_t Erase(const PortState& state) {
+      return state.port.echo() ? state.display.before_log_size() : 0;
+    }
+
+    // Writes whole pieces below the erase of a shown input line, then shows
+    // the input line again.
+    template <std::size_t Count>
+    static void Show(PortState& state,
+                     const std::array<std::string_view, Count>& pieces) {
+      if (state.port.echo()) {
+        state.display.before_log();
+      }
+      (void)state.port.write(pieces);
+      if (state.port.echo()) {
+        state.display.after_log();
+      }
+    }
+
+    static void Lose(PortState& state, std::size_t size) {
+      ++state.lost_lines;
+      if (state.port.overflow() == io::stream::Overflow::mark) {
+        const std::uint32_t limit = 0xffffffffu - state.lost_bytes;
+        state.lost_bytes +=
+            size < limit ? static_cast<std::uint32_t>(size) : limit;
+      }
+    }
 
     template <std::size_t... I>
     static std::array<PortState, N> Make(
@@ -157,6 +248,7 @@ namespace tasuki::console {
         state.session = session;
         state.input.reset();
         state.display.reset();
+        state.lost_bytes = 0;
         state.line_errors = state.port.counters().line_errors;
       }
       return session != 0;
@@ -222,7 +314,13 @@ namespace tasuki::console {
 
     void output(const core::LogRecord& record) { ports_.output(record); }
 
-    bool ready(const core::LogRecord& record) { return ports_.ready(record); }
+    bool ready(const core::LogRecord& record, bool pressed = false) {
+      return ports_.ready(record, pressed);
+    }
+
+    std::uint32_t dropped_lines(std::size_t index) const {
+      return ports_.dropped_lines(index);
+    }
 
     // Show where warnings and errors were logged (" (file.cpp:123)" after the
     // message); on by default.

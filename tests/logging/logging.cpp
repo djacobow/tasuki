@@ -382,7 +382,7 @@ TEST_CASE("a record waits in the queue until every subscriber is ready") {
   test::TestModule module;
 
   struct Gate {
-    bool open = false;
+    bool open = false, full = false;
     std::vector<std::string> out;
   } gate;
 
@@ -391,8 +391,10 @@ TEST_CASE("a record waits in the queue until every subscriber is ready") {
       [](void* p, const core::LogRecord& record) {
         static_cast<Gate*>(p)->out.emplace_back(record.message);
       },
-      [](void* p, const core::LogRecord&) {
-        return static_cast<Gate*>(p)->open;
+      [](void* p, const core::LogRecord&, bool full) {
+        auto& gate = *static_cast<Gate*>(p);
+        gate.full = full;
+        return gate.open;
       }};
   // A subscriber that is always ready still gets every record.
   test::Sink always;
@@ -407,6 +409,7 @@ TEST_CASE("a record waits in the queue until every subscriber is ready") {
   module.first_action = [&] {
     CHECK(gate.out.empty());  // held, not dropped, while the gate is shut
     CHECK(always.records.empty());
+    CHECK(gate.full);  // told the queue is full, so it may spill
     gate.open = true;
   };
   module.second_action = [&] {
@@ -426,4 +429,87 @@ TEST_CASE("a record waits in the queue until every subscriber is ready") {
   CHECK(logger.counters().dropped == 1);
   // Held records did not keep the scheduler from waiting for its tasks.
   CHECK(platform.now() >= 2000);
+}
+
+TEST_CASE("a held record is not checked again while tasks are due") {
+  test::Fake platform;
+  test::TestModule module;
+
+  struct Gate {
+    int checks = 0;
+  } gate;
+
+  core::Subscriber sink{&gate, [](void*, const core::LogRecord&) {},
+                        [](void* p, const core::LogRecord&, bool) {
+                          ++static_cast<Gate*>(p)->checks;
+                          return false;  // a port that never has room
+                        }};
+  auto logger = core::make_logger<4>(platform, core::SubscriberList{sink});
+  auto scheduler = core::make_scheduler<test::Event>(
+      platform, core::ModuleList{&module}, logger);
+  REQUIRE(scheduler.log(core::Level::info, "held") == core::Status::ok);
+  int checks_before_second = -1;
+  module.first_action = [&] { checks_before_second = gate.checks; };
+  module.second_action = [&] {
+    // Due together: the second task ran next, without a ready check (each
+    // one formats the held record) in between.
+    CHECK(gate.checks == checks_before_second);
+    scheduler.stop();
+  };
+  REQUIRE(scheduler.schedule<&test::TestModule::first>(
+              module, std::chrono::milliseconds{1}) == core::Status::ok);
+  REQUIRE(scheduler.schedule<&test::TestModule::second>(
+              module, std::chrono::milliseconds{1}) == core::Status::ok);
+  REQUIRE(scheduler.run() == core::Status::ok);
+  CHECK(checks_before_second > 0);  // checked while nothing else was due
+}
+
+TEST_CASE("prefix and location sizes match their formatted text") {
+  const std::string long_file(80, 'f');
+  for (const core::Time timestamp :
+       {core::Time{0}, core::Time{86'400'000'000} * 999 + 1,
+        core::Time{86'400'000'000} * 1000, core::Time{86'400'000'000} * 12345,
+        ~core::Time{0}}) {
+    for (const char* task : {"t", "a_task_name_well_past_the_column"}) {
+      for (const core::SourceLocation location :
+           {core::SourceLocation{}, core::SourceLocation{"a.cpp", 7},
+            core::SourceLocation{"health.hpp", 4294967295u},
+            core::SourceLocation{long_file.c_str(), 12}}) {
+        core::LogRecord record{timestamp, core::Level::warning, "module", task,
+                               "message"};
+        record.location = location;
+        CHECK(core::LogPrefix<>::size(record) ==
+              core::LogPrefix<>(record).view().size());
+        CHECK(core::LogLocation::size(record) ==
+              core::LogLocation(record).view().size());
+      }
+    }
+  }
+}
+
+TEST_CASE("subscribers are told the queue is pressed an eighth short of full") {
+  test::Fake platform;
+
+  struct Gate {
+    bool pressed = false;
+  } gate;
+
+  core::Subscriber sink{&gate, [](void*, const core::LogRecord&) {},
+                        [](void* p, const core::LogRecord&, bool pressed) {
+                          static_cast<Gate*>(p)->pressed = pressed;
+                          return false;
+                        }};
+  auto logger = core::make_logger<16>(platform, core::SubscriberList{sink});
+  static_assert(decltype(logger)::kPressedRoom == 2);
+  const auto log = [&] {
+    return logger.write(core::Level::info, {}, core::FormatArgs{"x", {}});
+  };
+  for (int i = 0; i < 14; ++i) {
+    REQUIRE(log() == core::Status::ok);
+  }
+  CHECK_FALSE(logger.ready());
+  CHECK_FALSE(gate.pressed);  // two records of room: not yet
+  REQUIRE(log() == core::Status::ok);
+  CHECK_FALSE(logger.ready());
+  CHECK(gate.pressed);  // one left: held records may spill
 }

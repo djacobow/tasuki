@@ -715,8 +715,12 @@ an attached logger has no log-draining work. An attached logger is a background
 source: it delivers one record in its turn, after which the scheduler checks due
 normal tasks/events again. Its turn comes only when the oldest record is ready:
 every subscriber with a ready check (`Subscriber::ready`) can take it whole now.
-A record nobody is ready for stays queued, so a full queue is the one place
-records are dropped; ready checks run outside the scheduler guard. A record
+A record a subscriber is not ready for stays queued. Once fewer than an eighth
+of the queue's records are free (at least one), the check is told the queue is
+pressed, and a subscriber may then take the record by dropping it on its slow
+outputs (the console's per-port `overflow` policy); a full queue drops new
+records. Ready checks run outside the scheduler guard, and only when no normal
+task or event is due, since only then can the logger take the turn. A record
 queued during a pass prevents sleep; records held for a subscriber wait like
 any other work, and the subscriber notifies the platform when room appears
 (the console's ports do, on transfer completion). See
