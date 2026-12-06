@@ -40,7 +40,10 @@ namespace tasuki::net {
    public:
     explicit TcpStream(std::uint16_t port) : server_(port) {}
 
-    io::stream::Stream stream() { return {this, 0, &kOperations}; }
+    // Its reply budget: half its 8 KiB transmit buffer.
+    io::stream::Stream stream() {
+      return {this, 0, &kOperations, {.reply_budget = 4096}};
+    }
 
     void tick(std::uint64_t) { server_.poll(); }
 
@@ -67,9 +70,13 @@ namespace tasuki::net {
         self.server_.consume(size);
         self.rx_bytes_ += size;
       },
-      [](void* owner, std::size_t, std::span<const std::string_view> pieces) {
+      [](void* owner, std::size_t, std::span<const std::string_view> pieces,
+         std::uint32_t connection) {
+        // Connections change only in the network task (tick()), never
+        // between this check and the write.
         auto& self = TcpStream::Self(owner);
-        if (!self.server_.connected()) {
+        if (!self.server_.connected() ||
+            (connection && connection != self.server_.connection())) {
           return false;
         }
         if (!self.server_.write(pieces)) {

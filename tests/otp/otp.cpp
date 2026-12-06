@@ -428,10 +428,13 @@ TEST_CASE("OTP module reports cached serial and backend diagnostics") {
   input.first_action = [&] {
     CHECK(dispatcher.dispatch("otp serial") == Status::ok);
     CHECK(dispatcher.dispatch("otp status") == Status::ok);
-    scheduler.stop();
   };
+  // The status report is listed as a job: room for it before stopping.
+  input.second_action = [&] { scheduler.stop(); };
   REQUIRE(scheduler.schedule<&testing::TestModule::first>(
               input, std::chrono::microseconds{0}) == Status::ok);
+  REQUIRE(scheduler.schedule<&testing::TestModule::second>(
+              input, std::chrono::milliseconds{20}) == Status::ok);
   REQUIRE(scheduler.run() == Status::ok);
   while (logger.dispatch()) {
   }

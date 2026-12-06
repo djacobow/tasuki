@@ -48,6 +48,10 @@ namespace tasuki::io::stream {
   //   drops new bytes and counts them; the sender is never blocked.
   // Output: write(pieces) copies every piece before returning, or none of
   //   them (a log line is never split); false when they do not fit now.
+  //   write(pieces, connection) writes only while that connection is still
+  //   current, checked by the provider as it commits the bytes (a USB reset
+  //   can land between a check and the write); 0 means whichever is
+  //   connected.
   //   writable() is the most one write can take now; room_for(n) asks
   //   whether n bytes fit.
   // Connections: connection() is 0 while nothing is connected, and a new
@@ -67,7 +71,8 @@ namespace tasuki::io::stream {
     struct Operations {
       std::span<const char> (*peek)(void*, std::size_t);
       void (*consume)(void*, std::size_t, std::size_t);
-      bool (*write)(void*, std::size_t, std::span<const std::string_view>);
+      bool (*write)(void*, std::size_t, std::span<const std::string_view>,
+                    std::uint32_t connection);
       std::size_t (*writable)(void*, std::size_t);
       std::uint32_t (*connection)(void*, std::size_t);
       Counters (*counters)(void*, std::size_t);
@@ -94,13 +99,15 @@ namespace tasuki::io::stream {
       }
     }
 
-    bool write(std::span<const std::string_view> pieces) const {
-      return operations_ && operations_->write(owner_, index_, pieces);
+    bool write(std::span<const std::string_view> pieces,
+               std::uint32_t connection = 0) const {
+      return operations_ &&
+             operations_->write(owner_, index_, pieces, connection);
     }
 
-    bool write(std::string_view text) const {
+    bool write(std::string_view text, std::uint32_t connection = 0) const {
       const std::array<std::string_view, 1> pieces{text};
-      return write(pieces);
+      return write(pieces, connection);
     }
 
     std::size_t writable() const {

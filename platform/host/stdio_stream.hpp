@@ -85,9 +85,14 @@ namespace tasuki::platform::host {
       return *static_cast<StdioStream*>(owner);
     }
 
+    // One connection, for as long as the program runs.
     static bool Write(void* owner, std::size_t,
-                      std::span<const std::string_view> pieces) {
+                      std::span<const std::string_view> pieces,
+                      std::uint32_t connection) {
       auto& self = Self(owner);
+      if (connection > 1) {
+        return false;
+      }
       std::lock_guard lock(self.output_);
       for (const auto piece : pieces) {
         std::fwrite(piece.data(), 1, piece.size(), stdout);

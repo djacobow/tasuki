@@ -74,9 +74,10 @@ namespace tasuki::platform::stm32 {
       [](void* owner, std::size_t, std::size_t size) {
         Self(owner).rx_.consume(size);
       },
-      [](void* owner, std::size_t, std::span<const std::string_view> pieces) {
+      [](void* owner, std::size_t, std::span<const std::string_view> pieces,
+         std::uint32_t connection) {
         auto& self = Self(owner);
-        if (!self.active_) {
+        if (!self.active_ || connection > 1) {
           return false;
         }
         for (const auto piece : pieces) {

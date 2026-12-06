@@ -49,7 +49,18 @@ namespace tasuki::otp {
       return store_.set_serial(args[1]);
     }
 
+    // A report listed a line at a time (SchedulerInterface::list());
+    // not_running while the store is not ready.
     core::Status Report() {
+      const auto status =
+          this->scheduler().template list<&Module::StatusReport>(*this);
+      if (status != core::Status::ok) {
+        return status;
+      }
+      return store_.ready() ? core::Status::ok : core::Status::not_running;
+    }
+
+    void StatusReport() {
       [[maybe_unused]] const auto s = store_.snapshot();
       I_("backend {}, ready {}, used {}, free {}"
          ", gaps {}",
@@ -70,7 +81,6 @@ namespace tasuki::otp {
           I_("last error {} during {}", enum_name(s.error), enum_name(s.phase));
         }
       }
-      return store_.ready() ? core::Status::ok : core::Status::not_running;
     }
 
     Store& store_;

@@ -86,10 +86,15 @@ namespace tasuki::platform::stm32 {
       return core::Status::ok;
     }
 
+    // A report too long for one reply: listed a line at a time
+    // (SchedulerInterface::list()).
     core::Status Stats() {
+      return this->scheduler().template list<&Board::StatsReport>(*this);
+    }
+
+    void StatsReport() {
       this->scheduler().log_statistics();
       log_transports_(this->scheduler());
-      return core::Status::ok;
     }
 
     Platform& platform_;

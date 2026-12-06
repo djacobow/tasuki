@@ -42,13 +42,16 @@ namespace testing_streams {
     }
 
     static bool Write(void* owner, std::size_t,
-                      std::span<const std::string_view> pieces) {
+                      std::span<const std::string_view> pieces,
+                      std::uint32_t connection) {
       auto& self = Self(owner);
       std::size_t size = 0;
       for (const auto piece : pieces) {
         size += piece.size();
       }
-      if (self.connection == 0 || self.output.size() + size > self.capacity) {
+      if (self.connection == 0 ||
+          (connection && connection != self.connection) ||
+          self.output.size() + size > self.capacity) {
         ++self.counters.tx_dropped;
         return false;
       }

@@ -50,7 +50,20 @@ namespace tasuki::console {
     }
 
     tasuki::core::Status flush() {
+      return flush([] { return true; });
+    }
+
+    // As flush(), but commits the frame only if still() holds, checked under
+    // the guard (interrupts excluded): disconnected, and the frame dropped,
+    // otherwise.
+    template <typename Check>
+    tasuki::core::Status flush(Check still) {
       tasuki::core::Guard guard(platform_);
+      if (!still()) {
+        frame_size_ = 0;
+        overflow_ = false;
+        return tasuki::core::Status::disconnected;
+      }
       auto size = std::exchange(frame_size_, 0);
       if (std::exchange(overflow_, false) || size > Capacity - pending_) {
         ++counters_.dropped_frames;

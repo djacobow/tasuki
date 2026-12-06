@@ -56,7 +56,13 @@ namespace tasuki::platform::stm32 {
 
     static constexpr const char* name() { return "uart"; }
 
-    io::stream::Stream stream() { return {this, 0, &kOperations, delivery_}; }
+    // Its reply budget: half the transmit buffer, at most one write.
+    io::stream::Stream stream() {
+      auto delivery = delivery_;
+      delivery.reply_budget =
+          board::kTxCapacity / 2 < 768 ? board::kTxCapacity / 2 : 768;
+      return {this, 0, &kOperations, delivery};
+    }
 
     hal::Status init();
     void deinit();

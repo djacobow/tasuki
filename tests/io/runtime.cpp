@@ -241,7 +241,9 @@ TEST_CASE("io stats marks counters beyond 32 bits") {
   auto scheduler = core::make_scheduler<test::Event>(
       platform, core::ModuleList{&runtime}, logger);
   REQUIRE(scheduler.init() == core::Status::ok);
-  REQUIRE(runtime.Stats() == core::Status::ok);
+  // The report itself: the command lists it as a job (scheduler not
+  // running here).
+  runtime.StatsReport();
   while (logger.dispatch()) {
   }
 #if TASUKI_LOGGING
@@ -421,9 +423,10 @@ TEST_CASE("generated gen::Io wires providers and device indexes") {
   CHECK(testing_io::calls == std::vector<std::string>{"validate", "init"});
   CHECK(generated.bus.initialized);
   generated.bus.counters.completed = 7;
-  // Handlers run directly: dispatch needs a running scheduler.
-  CHECK(generated.runtime.Tree() == core::Status::ok);
-  CHECK(generated.runtime.Stats() == core::Status::ok);
+  // Reports run directly: their commands list them as jobs, and dispatch
+  // needs a running scheduler.
+  generated.runtime.TreeReport();
+  generated.runtime.StatsReport();
   while (logger.dispatch()) {
   }
 #if TASUKI_LOGGING
@@ -516,13 +519,13 @@ TEST_CASE("generated signals sample, write and answer the console") {
         core::Status::invalid_argument);
   CHECK(generated.runtime.Write("bias_mV", "1.5e3") ==
         core::Status::invalid_argument);
-  CHECK(generated.runtime.List() == core::Status::ok);
+  generated.runtime.SignalsReport();
   // Eleven button samples 10 ms apart: 100 Hz achieved and declared.
   for (int i = 0; i < 10; ++i) {
     platform.advance(10000);
     generated.runtime.Tick();
   }
-  CHECK(generated.runtime.Stats() == core::Status::ok);
+  generated.runtime.StatsReport();
   while (logger.dispatch()) {
   }
 #if TASUKI_LOGGING

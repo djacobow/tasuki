@@ -94,15 +94,22 @@ namespace tasuki::platform::stm32 {
         Self(owner).rx_.consume(size);
         Self(owner).Resume();
       },
-      [](void* owner, std::size_t, std::span<const std::string_view> pieces) {
+      [](void* owner, std::size_t, std::span<const std::string_view> pieces,
+         std::uint32_t connection) {
         auto& self = Self(owner);
-        if (self.Connection() == 0) {
+        const auto current = self.Connection();
+        if (current == 0 || (connection && connection != current)) {
           return false;
         }
         for (const auto piece : pieces) {
           self.output_.write(piece);
         }
-        return self.output_.flush() == core::Status::ok;
+        // A reset since Connection() looked (its interrupt sets reset_ and
+        // discards output) means the frame belongs to an old connection:
+        // checked under the same guard that commits it.
+        return self.output_.flush([&self] {
+          return !self.reset_.load(std::memory_order_acquire);
+        }) == core::Status::ok;
       },
       [](void* owner, std::size_t) {
         return Self(owner).Connection() ? Self(owner).output_.writable()

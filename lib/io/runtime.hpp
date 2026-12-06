@@ -260,7 +260,21 @@ namespace tasuki::io {
       return faulted ? Health::faulted : Health::ready;
     }
 
+    // tree, stats and signals: reports listed a line at a time
+    // (SchedulerInterface::list()).
     core::Status Tree() {
+      return this->scheduler().template list<&Runtime::TreeReport>(*this);
+    }
+
+    core::Status Stats() {
+      return this->scheduler().template list<&Runtime::StatsReport>(*this);
+    }
+
+    core::Status List() {
+      return this->scheduler().template list<&Runtime::SignalsReport>(*this);
+    }
+
+    void TreeReport() {
       I_("{} IO nodes in init order", static_cast<unsigned>(table_.size()));
       for (std::size_t index = 0; index < table_.size(); ++index) {
         const auto& row = table_[index];
@@ -273,10 +287,9 @@ namespace tasuki::io {
              enum_name(health(row.member)), generation_[row.member]);
         }
       }
-      return core::Status::ok;
     }
 
-    core::Status Stats() {
+    void StatsReport() {
       bool any = false;
       for (std::size_t index = 0; index < kCount; ++index) {
         Visit(index, [&](auto& node) {
@@ -324,7 +337,6 @@ namespace tasuki::io {
            Display(declared / 10), Display(declared % 10), state.samples,
            state.failures);
       }
-      return core::Status::ok;
     }
 
     // An absent `bus` selects every I2C provider; otherwise a node path.
@@ -361,10 +373,10 @@ namespace tasuki::io {
     }
 
     // ----- signal console -----------------------------------------------
-    core::Status List() {
+    void SignalsReport() {
       if (!signals_ || signals_->size() == 0) {
         I_("no signals");
-        return core::Status::ok;
+        return;
       }
       for (std::size_t index = 0; index < signals_->size(); ++index) {
         [[maybe_unused]] const auto& info = signals_->info(index);
@@ -373,7 +385,6 @@ namespace tasuki::io {
         I_("{} id {} {} {} {}", info.path, static_cast<unsigned>(info.id),
            enum_name(info.direction), enum_name(info.kind), value.data());
       }
-      return core::Status::ok;
     }
 
     core::Status Read(std::string_view path) {

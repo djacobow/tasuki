@@ -72,13 +72,8 @@ namespace tasuki::console {
       }
       replied();
       for (auto& state : streams_) {
-        if (state.lost_bytes && Connected(state)) {
-          const Marker marker(state.lost_bytes);
-          if (state.stream.room_for(Erase(state) + marker.view().size())) {
-            const std::array<std::string_view, 1> pieces{marker.view()};
-            Show(state, pieces);
-            state.lost_bytes = 0;
-          }
+        if (Connected(state)) {
+          Notices(state);
         }
       }
       input.emplace();
@@ -123,7 +118,7 @@ namespace tasuki::console {
           Lose(state, size);
           continue;
         }
-        Write(state, marker, record, core::LineKind::diagnostic);
+        (void)Write(state, marker, record, core::LineKind::diagnostic);
       }
     }
 
@@ -222,6 +217,11 @@ namespace tasuki::console {
       // The reply to the line get_line() last returned here, and its bytes.
       bool replying = false;
       std::size_t reply_used = 0;
+      // Input overrun recovery: the stream's dropped-input count last seen,
+      // bytes discarded so far, whether input is being skipped to the next
+      // line end, and the count for a notice not yet written.
+      std::uint32_t rx_dropped = 0, discarding = 0, overrun = 0;
+      bool skipping = false;
     };
 
     // "<< N bytes dropped >>" and a line end, or nothing for N = 0.
@@ -290,7 +290,10 @@ namespace tasuki::console {
         Mark(state, size);
         return core::Status::full;
       }
-      Write(state, marker, record, core::LineKind::reply);
+      if (!Write(state, marker, record, core::LineKind::reply)) {
+        ++state.discarded;  // the provider found the connection gone
+        return core::Status::disconnected;
+      }
       if (state.replying) {
         state.reply_used += size;
       }
@@ -322,7 +325,7 @@ namespace tasuki::console {
 
     // Writes the marker and the formatted record whole, below the erase of a
     // shown input line; the caller has checked the room.
-    static void Write(StreamState& state, const Marker& marker,
+    static bool Write(StreamState& state, const Marker& marker,
                       const core::LogRecord& record, core::LineKind kind) {
       core::LogScratch scratch;
       const auto line = state.formatter->format(record, kind, scratch);
@@ -330,22 +333,31 @@ namespace tasuki::console {
       for (std::size_t index = 0; index < line.count; ++index) {
         pieces[1 + index] = line.pieces[index];
       }
-      Show(state,
-           std::span<const std::string_view>(pieces.data(), 1 + line.count));
+      // A session line is for the connection its session is on; a
+      // diagnostic line for whoever is connected.
+      if (!Show(
+              state,
+              std::span<const std::string_view>(pieces.data(), 1 + line.count),
+              kind == core::LineKind::reply ? state.connection : 0)) {
+        return false;
+      }
       state.lost_bytes = 0;
+      return true;
     }
 
     // Writes whole pieces below the erase of a shown input line, then shows
     // the input line again.
-    static void Show(StreamState& state,
-                     std::span<const std::string_view> pieces) {
+    static bool Show(StreamState& state,
+                     std::span<const std::string_view> pieces,
+                     std::uint32_t connection = 0) {
       if (state.stream.echo()) {
         state.display.before_log();
       }
-      (void)state.stream.write(pieces);
+      const bool written = state.stream.write(pieces, connection);
       if (state.stream.echo()) {
         state.display.after_log();
       }
+      return written;
     }
 
     // A diagnostic line the port has no room for: lost, and marked if the
@@ -380,12 +392,16 @@ namespace tasuki::console {
     static bool Connected(StreamState& state) {
       const auto connection = state.stream.connection();
       if (connection != state.connection) {
+        const auto counters = state.stream.counters();
         state.connection = connection;
         state.input.reset();
         state.display.reset();
         state.lost_bytes = 0;
         state.replying = false;
-        state.line_errors = state.stream.counters().line_errors;
+        state.line_errors = counters.line_errors;
+        state.rx_dropped = counters.rx_dropped;
+        state.discarding = state.overrun = 0;
+        state.skipping = false;
       }
       return connection != 0;
     }
@@ -402,11 +418,31 @@ namespace tasuki::console {
       if (!Connected(state) || !CanReply(state)) {
         return false;
       }
+      const auto counters = state.stream.counters();
       // A receive error on the port discards the line being typed.
-      const auto errors = state.stream.counters().line_errors;
-      if (errors != state.line_errors) {
-        state.line_errors = errors;
+      if (counters.line_errors != state.line_errors) {
+        state.line_errors = counters.line_errors;
         state.input.error();
+      }
+      // The far end sent more than the stream could buffer: everything it
+      // holds goes, then everything up to the next line end, so the session
+      // starts again on a whole line, and says so once.
+      if (counters.rx_dropped != state.rx_dropped) {
+        state.discarding += counters.rx_dropped - state.rx_dropped;
+        state.rx_dropped = counters.rx_dropped;
+        for (auto bytes = state.stream.peek(); !bytes.empty();
+             bytes = state.stream.peek()) {
+          state.discarding += static_cast<std::uint32_t>(bytes.size());
+          state.stream.consume(bytes.size());
+        }
+        state.input.reset();
+        state.skipping = true;
+      }
+      if (state.skipping) {
+        if (!Skip(state)) {
+          return false;
+        }
+        Notices(state);  // before the line that follows
       }
       std::size_t budget = 256;
       while (budget) {
@@ -430,6 +466,58 @@ namespace tasuki::console {
       }
       if (state.stream.echo()) {
         state.display.show(state.input.preview());
+      }
+      return false;
+    }
+
+    // Writes the stream's pending notices once it has room: the marker of
+    // lines it lost, and the input overrun count.
+    static void Notices(StreamState& state) {
+      if (state.lost_bytes) {
+        const Marker marker(state.lost_bytes);
+        if (state.stream.room_for(Erase(state) + marker.view().size())) {
+          const std::array<std::string_view, 1> pieces{marker.view()};
+          (void)Show(state, pieces);
+          state.lost_bytes = 0;
+        }
+      }
+      if (state.overrun) {
+        std::array<char, 64> text;
+        const auto notice = core::format_to(
+            text, "<< input overrun: {} bytes discarded >>\r\n", state.overrun);
+        const std::array<std::string_view, 1> pieces{
+            std::string_view(text.data(), notice.length)};
+        if (state.stream.room_for(Erase(state) + notice.length)) {
+          (void)Show(state, pieces, state.connection);
+          state.overrun = 0;
+        }
+      }
+    }
+
+    // Discards input through the next line end (and a "\n" right after a
+    // "\r"); false while none has arrived yet.
+    static bool Skip(StreamState& state) {
+      for (auto bytes = state.stream.peek(); !bytes.empty();
+           bytes = state.stream.peek()) {
+        std::size_t end = 0;
+        while (end < bytes.size() && bytes[end] != '\n' && bytes[end] != '\r') {
+          ++end;
+        }
+        if (end == bytes.size()) {
+          state.discarding += static_cast<std::uint32_t>(end);
+          state.stream.consume(end);
+          continue;
+        }
+        if (bytes[end] == '\r' && end + 1 < bytes.size() &&
+            bytes[end + 1] == '\n') {
+          ++end;
+        }
+        state.discarding += static_cast<std::uint32_t>(end + 1);
+        state.stream.consume(end + 1);
+        state.overrun = state.discarding;
+        state.discarding = 0;
+        state.skipping = false;
+        return true;
       }
       return false;
     }

@@ -236,10 +236,13 @@ TEST_CASE("health commands report, verify CRC and clear retained failures") {
     CHECK(dispatcher.dispatch("health crc hello") == core::Status::ok);
     CHECK(dispatcher.dispatch("health clear") == core::Status::ok);
     CHECK(dispatcher.dispatch("health fault") == core::Status::ok);
-    scheduler.stop();
   };
+  // The fault report is listed as a job: room for it before stopping.
+  control.second_action = [&] { scheduler.stop(); };
   REQUIRE(scheduler.schedule<&test::TestModule::first>(
               control, std::chrono::milliseconds{1}) == core::Status::ok);
+  REQUIRE(scheduler.schedule<&test::TestModule::second>(
+              control, std::chrono::milliseconds{20}) == core::Status::ok);
   REQUIRE(scheduler.run() == core::Status::ok);
   util::fault::Data after;
   CHECK_FALSE(util::fault::read(Hardware::record, after));

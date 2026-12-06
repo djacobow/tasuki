@@ -143,7 +143,7 @@ namespace tasuki::watchdog {
         if (watchdog_reset_) {
           W_("Previous reset: IWDG");
         }
-        Fault();
+        FaultReport();
       }
       return core::Status::ok;
     }
@@ -233,14 +233,20 @@ namespace tasuki::watchdog {
       return core::Status::ok;
     }
 
+    // `health fault`: the report, listed a line at a time
+    // (SchedulerInterface::list()).
+    core::Status Fault() {
+      return this->scheduler().template list<&HealthModule::FaultReport>(*this);
+    }
+
     // Report the retained failure at boot (stage2) and for `health fault`.
     // The raw registers come first; the decoded lines follow and only add to
     // them (scripts and tests match the raw lines).
-    core::Status Fault() {
+    void FaultReport() {
       util::fault::Data data;
       if (!util::fault::read(Hardware::retained_fault(), data)) {
         I_("No retained failure");
-        return core::Status::ok;
+        return;
       }
       W_("Retained failure: {} {}.{} status {}", data.check, data.module,
          data.task, enum_name(static_cast<core::Status>(data.status)));
@@ -271,7 +277,6 @@ namespace tasuki::watchdog {
         W_("Exception frame unavailable");
       }
       ReportVersion(data);
-      return core::Status::ok;
     }
 
     // Which image failed: a record survives an update, so it may name the

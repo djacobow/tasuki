@@ -50,12 +50,20 @@ namespace tasuki::machine_check {
       if (scan_.state() != Phase::failed) {
         scan_.tick(backend_);
         if (scan_.state() == Phase::failed) {
-          (void)Report();
+          StatusReport();
         }
       }
     }
 
+    // `status`: a report listed a line at a time
+    // (SchedulerInterface::list()), and the failure, if any.
     core::Status Report() {
+      const auto status =
+          this->scheduler().template list<&Module::StatusReport>(*this);
+      return status != core::Status::ok ? status : snapshot().failure;
+    }
+
+    void StatusReport() {
       const auto status = snapshot();
       if (status.failure != core::Status::ok) {
         E_("Machine check failed: {} ({})", PhaseName(status.failed_check),
@@ -67,7 +75,6 @@ namespace tasuki::machine_check {
          status.ram.chunks, status.ram.sweeps);
       I_("Flash 0x{08x}, chunks {}, sweeps {}", status.flash_address,
          status.flash.chunks, status.flash.sweeps);
-      return status.failure;
     }
 
     Backend backend_;

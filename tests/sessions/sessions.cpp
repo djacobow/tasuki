@@ -31,7 +31,9 @@ namespace {
           TASUKI_COMMAND(Probe, Say, "say", "Reply with one line"),
           TASUKI_COMMAND(Probe, Warn, "warn", "Log an error both ways"),
           TASUKI_COMMAND(Probe, Many, "many", "Reply with many lines"),
-          TASUKI_COMMAND(Probe, Count, "count", "List numbered lines")};
+          TASUKI_COMMAND(Probe, Count, "count", "List numbered lines"),
+          TASUKI_COMMAND(Probe, Split, "split",
+                         "Reply in two lines, with between in the middle")};
     }
 
     static constexpr auto tasks() {
@@ -39,6 +41,7 @@ namespace {
     }
 
     core::ReplyTo command, step, task, in_timer;
+    std::function<void()> between;
     bool fired = false, ticked = false, stepped = false;
     int said = 0;
 
@@ -71,6 +74,15 @@ namespace {
       for (int line = 0; line < 8; ++line) {
         I_("line {} of a reply too long for its budget", line);
       }
+      return core::Status::ok;
+    }
+
+    core::Status Split(core::CommandArguments) {
+      I_("first half");
+      if (between) {
+        between();
+      }
+      I_("second half");
       return core::Status::ok;
     }
 
@@ -409,6 +421,52 @@ TEST_CASE("a session's listing ends when its connection does") {
              }});
 }
 
+TEST_CASE("a session recovers from input overrun at the next whole line") {
+  Bench bench;
+  bench.Run({{},
+             [&] {
+               // 70 bytes into a 64-byte input: 6 dropped, mid-line.
+               bench.a.type(std::string(70, 'x'));
+             },
+             [&] { bench.a.type("tail\nprobe say\n"); },
+             {},
+             {},
+             [&] {
+               CHECK(bench.probe.said == 1);
+               CHECK(Messages(bench.a.output) ==
+                     std::vector<std::string>{
+                         "<< input overrun: 75 bytes discarded >>",
+                         "> probe say", "said once"});
+             }});
+}
+
+TEST_CASE("nothing reaches a connection that began after the request") {
+  Bench bench;
+  core::Status late = core::Status::ok;
+  bench.a.type("probe where\n");
+  bench.Run({{},
+             [&] {
+               // Reset between entering a handle and writing.
+               const auto reply = bench.probe.command;
+               bench.a.reconnect();
+               bench.a.output.clear();
+               auto in = bench.app.scheduler().enter(reply);
+               late = bench.app.scheduler().log(core::Level::info, "late");
+               // And between two lines of one synchronous reply.
+               bench.probe.between = [&] { bench.a.reconnect(); };
+               bench.a.type("probe split\n");
+             },
+             {},
+             {},
+             [&] {
+               CHECK(late == core::Status::disconnected);
+               const auto a = Messages(bench.a.output);
+               CHECK(Count(a, "late") == 0);
+               CHECK(Count(a, "first half") == 1);
+               CHECK(Count(a, "second half") == 0);
+               CHECK(Count(Messages(bench.b.output), "second half") == 0);
+             }});
+}
 #endif
 
 TEST_CASE("each formatter's size is the length of what it formats") {

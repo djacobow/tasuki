@@ -54,10 +54,12 @@ namespace tasuki::net {
       previous_ = current;
     }
 
+    // A report listed a line at a time (SchedulerInterface::list()).
     core::Status Status() {
-      Report(service_.snapshot());
-      return core::Status::ok;
+      return this->scheduler().template list<&Module::StatusReport>(*this);
     }
+
+    void StatusReport() { Report(service_.snapshot()); }
 
     void Report([[maybe_unused]] const Snapshot& s) {
       I_("{}, link {}, IP {}.{}.{}.{}", state_name(s.state), link_name(s.link),
