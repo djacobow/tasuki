@@ -3,8 +3,3 @@ schema: tasuki-io/1
 devices:
   # SSD1306 128x64 display at 0x3c on I2C1 (PB6 SCL / PB7 SDA).
   oled: {compatible: solomon/ssd1306, bus: i2c1 @ 0x3c}
-overlays:
-  # The HIL suite talks over USB only; nobody reads the ST-LINK UART, so let
-  # it drop log lines it cannot send rather than hold USB to its 1 Mbaud.
-  - set: {node: vcp, lossy: true}
-    when: features has uart

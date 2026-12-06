@@ -12,10 +12,9 @@ namespace tasuki::console {
 
   // Shared console task and registration. Derived supplies name(),
   // get_line() (std::optional<InputLine>: the next complete line and its
-  // session), take_dropped(), output(LogRecord), and optionally replied(),
-  // called once the line's command has returned, and ready(LogRecord, bool
-  // pressed), which holds records in the log queue until it is true
-  // (core::Subscriber).
+  // session), take_dropped(), output(LogRecord) (the diagnostic log, as a
+  // core::Subscriber), and optionally replied(), called once the line's
+  // command has returned.
   // Transport work stays in Derived; tokenization remains exclusively in
   // CommandDispatcher. One line per invocation, polled every millisecond once
   // dispatch starts.
@@ -31,19 +30,10 @@ namespace tasuki::console {
     core::CommandSource& command_source() { return source_; }
 
     core::Subscriber subscriber() {
-      core::Subscriber result{static_cast<Derived*>(this),
-                              [](void* context, const core::LogRecord& record) {
-                                static_cast<Derived*>(context)->output(record);
-                              }};
-      if constexpr (requires(Derived & d, const core::LogRecord& r) {
-                      { d.ready(r, true) } -> std::same_as<bool>;
-                    }) {
-        result.ready = [](void* context, const core::LogRecord& record,
-                          bool pressed) {
-          return static_cast<Derived*>(context)->ready(record, pressed);
-        };
-      }
-      return result;
+      return {static_cast<Derived*>(this),
+              [](void* context, const core::LogRecord& record) {
+                static_cast<Derived*>(context)->output(record);
+              }};
     }
 
    protected:

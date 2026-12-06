@@ -563,7 +563,10 @@ board before the next starts.
      comes with phase 4.
 3. **Simplify logging.** Remove the ready check, `hold`, the pressed threshold
    and the scheduler special case; diagnostic lines are drop-and-mark on every
-   port.
+   port. (Built: `Subscriber::ready`, `Logger::ready`, `kPressedRoom`, the
+   scheduler's `ForegroundDue` gate and held-record sleep rule are gone, as is
+   the ports' `lossy` property, which nothing needs once no port waits;
+   IO-015-11 is retired.)
 4. **Session settings.** A `log level` command per session (the global
    logger's minimum stays as the floor at enqueue), a command to switch a
    session's formatter, and the session formatter as the default for

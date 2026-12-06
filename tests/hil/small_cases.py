@@ -68,9 +68,10 @@ def check_uart_burst(board):
     """Bursts of 16 back-to-back commands over the UART, as on the H563
     (tests/hil/nucleo-h563zi/uart_stress.py).
 
-    The UART has no flow control. Commands arrive about ten times faster
-    than their echoes and replies drain at 1 Mbaud, so a longer burst
-    outruns the log queue and its replies are dropped (and counted).
+    The UART has no flow control. Commands arrive faster than their echoes
+    and replies drain at 1 Mbaud; the console takes the next line only once a
+    whole reply fits (docs/spec/io.md, IO-015-17), so a burst this size waits
+    in the input buffer and every command is answered.
     """
     uart = board.console
     command = b'board version\r'

@@ -76,7 +76,7 @@ namespace tasuki::console {
                      : tasuki::core::Status::initialization_failed;
     }
 
-    // Wakes an idle scheduler: log records held for room can now go out.
+    // Wakes an idle scheduler: a job waiting for room can now write.
     void complete() {
       tasuki::core::Guard guard(platform_);
       if (!active_) {

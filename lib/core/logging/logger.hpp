@@ -82,34 +82,10 @@ namespace tasuki::core {
       return truncated ? Status::truncated : Status::ok;
     }
 
-    // Whether the oldest record can be delivered now: one is queued and every
-    // subscriber with a ready check can take it. A record a subscriber is not
-    // ready for stays queued; once the queue is nearly full, subscribers are
-    // told so (pressed) and may take it by dropping it on their slow outputs
-    // (Subscriber). A full queue drops new records (counted). Call outside
-    // the scheduler guard.
-    bool ready() {
-      Stored record;
-      bool pressed = false;
-      {
-        Guard guard(platform_);
-        if (records_.peek(record) != Status::ok) {
-          return false;
-        }
-        pressed = Capacity - records_.size() < kPressedRoom;
-      }
-      const LogRecord view = View(record);
-      for (const auto& subscriber : subscribers_.items) {
-        if (subscriber.ready &&
-            !subscriber.ready(subscriber.context, view, pressed)) {
-          return false;
-        }
-      }
-      return true;
-    }
-
-    // Deliver one record to all subscribers outside the lock, ready or not;
-    // false means empty.
+    // Deliver the oldest record to all subscribers outside the lock; false
+    // means empty. Subscribers never hold a record back (Subscriber), so a
+    // full queue (new records dropped, counted) only means delivery is
+    // behind.
     bool dispatch() {
       Stored record;
       {
@@ -163,13 +139,6 @@ namespace tasuki::core {
 
     static constexpr std::size_t capacity() { return Capacity; }
 
-    // Pressed below this much room: an eighth of the queue, at least one
-    // record. New records keep some room while held ones spill, and jobs,
-    // which stop a quarter short of full (core/schedule/job.hpp), never
-    // press the queue by themselves.
-    static constexpr std::size_t kPressedRoom =
-        Capacity / 8 > 0 ? Capacity / 8 : 1;
-
     // Return a synchronized copy; the caller owns the result.
     LogCounters counters() {
       Guard guard(platform_);
@@ -205,8 +174,6 @@ namespace tasuki::core {
     Status write(Level, SourceLocation, const FormatArgs&) {
       return Status::ok;
     }
-
-    bool ready() { return false; }
 
     bool dispatch() { return false; }
 

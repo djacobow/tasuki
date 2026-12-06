@@ -198,62 +198,19 @@ TEST_CASE("a receive error on a port discards the line being typed") {
   CHECK(console.take_dropped() == 1);
 }
 
-TEST_CASE("the console is ready for a record only when every port has room") {
-  test::Fake platform;
-  FakeStream uart, usb;
-  tasuki::console::Console<test::Event, test::Fake, 2> console{
-      platform, {uart.stream(), usb.stream()}};
-  const auto record = Record("hello");
-  console.output(record);
-  const auto line = uart.output.size();  // what one record takes
-  uart.output.clear();
-  usb.output.clear();
-  usb.capacity = line - 1;
-  CHECK_FALSE(console.ready(record));
-  usb.capacity = line;
-  CHECK(console.ready(record));
-  // An unconnected port never holds records back.
-  usb.capacity = 0;
-  usb.connection = 0;
-  CHECK(console.ready(record));
-  // A shown input line is erased first, so the erase must fit too.
-  usb.connection = 1;
-  usb.capacity = line;
-  uart.type("ab");
-  CHECK_FALSE(console.get_line());  // echoes "ab", no complete line
-  uart.capacity = uart.output.size() + line;
-  CHECK_FALSE(console.ready(record));
-  uart.capacity += 5;
-  CHECK(console.ready(record));
-}
-
-TEST_CASE("a lossy port never holds records back and drops what does not fit") {
-  test::Fake platform;
-  FakeStream uart, usb;
-  usb.delivery.lossy = true;
-  usb.capacity = 0;  // a host that is not reading
-  tasuki::console::Console<test::Event, test::Fake, 2> console{
-      platform, {uart.stream(), usb.stream()}};
-  const auto record = Record("hello");
-  CHECK(console.ready(record));
-  console.output(record);
-  CHECK(uart.output.ends_with("hello\r\n"));
-  CHECK(usb.output.empty());
-  CHECK(console.dropped_lines(1) == 1);
-}
-
-// IO-015-03, IO-015-11..13: what a port without room does once the log
-// queue is full.
-TEST_CASE("a full log queue spills past ports that may drop, not hold ones") {
+// IO-015-03, IO-015-12: a diagnostic line is never waited for.
+TEST_CASE("a port without room loses a log line; the others still get it") {
   test::Fake platform;
   FakeStream usb, uart;
   uart.delivery.overflow = tasuki::io::stream::Overflow::drop;
   tasuki::console::Console<test::Event, test::Fake, 2> console{
       platform, {usb.stream(), uart.stream()}};
   const auto record = Record("hello");
-  uart.capacity = 0;                          // the slow port is busy
-  CHECK_FALSE(console.ready(record, false));  // room may come: wait
-  CHECK(console.ready(record, true));         // the queue is full: spill
+  console.output(record);
+  const auto line = usb.output.size();  // what one record takes
+  usb.output.clear();
+  uart.output.clear();
+  uart.capacity = line - 1;  // the slow port is busy
   console.output(record);
   CHECK(usb.output.ends_with("hello\r\n"));
   CHECK(uart.output.empty());
@@ -262,12 +219,15 @@ TEST_CASE("a full log queue spills past ports that may drop, not hold ones") {
   console.output(Record("next"));
   CHECK(uart.output.ends_with(": next\r\n"));
   CHECK(uart.output.find("dropped") == std::string::npos);  // quietly
-  // A hold port waits even then; the logger drops new records instead.
-  uart.delivery.overflow = tasuki::io::stream::Overflow::hold;
-  tasuki::console::Console<test::Event, test::Fake, 2> holding{
-      platform, {usb.stream(), uart.stream()}};
-  uart.capacity = uart.output.size();
-  CHECK_FALSE(holding.ready(record, true));
+  // A shown input line is erased first, so the erase must fit too.
+  usb.type("ab");
+  CHECK_FALSE(console.get_line());  // echoes "ab", no complete line
+  usb.capacity = usb.output.size() + line;
+  console.output(record);
+  CHECK(console.dropped_lines(0) == 1);
+  usb.capacity += 5;
+  console.output(record);
+  CHECK(usb.output.find("hello") != std::string::npos);
 }
 
 TEST_CASE("a marking port says how many bytes it dropped once it has room") {
@@ -282,7 +242,6 @@ TEST_CASE("a marking port says how many bytes it dropped once it has room") {
   const auto line = uart.output.size();
   uart.output.clear();
   uart.capacity = 0;
-  CHECK(console.ready(first, true));
   console.output(first);
   console.output(Record("other"));
   CHECK(uart.output.empty());
@@ -290,10 +249,7 @@ TEST_CASE("a marking port says how many bytes it dropped once it has room") {
   const std::string marker =
       "<< " + std::to_string(2 * line) + " bytes dropped >>\r\n";
   // The marker goes before the next line, and both need room.
-  uart.capacity = line;
-  CHECK_FALSE(console.ready(first, false));
   uart.capacity = marker.size() + line;
-  CHECK(console.ready(first, false));
   console.output(Record("third"));
   CHECK(uart.output.starts_with(marker));
   CHECK(uart.output.ends_with(": third\r\n"));

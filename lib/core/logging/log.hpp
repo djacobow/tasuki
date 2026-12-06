@@ -110,17 +110,11 @@ namespace tasuki::core {
 
   // Non-owning output callback/context pair. The context must outlive the
   // logger. Delivery occurs in scheduler context, never synchronously from the
-  // log caller. The optional ready check says whether write() could take this
-  // record whole now; while any subscriber says no, the record stays queued.
-  // Its flag (pressed) is true while the logger's queue is nearly full, so
-  // new records are about to be dropped: a subscriber that may drop this
-  // record on some of its outputs (a console port's overflow policy) says yes
-  // then, and its write() drops it there. It must not write, and must say yes
-  // to a record it could never take.
+  // log caller, and never waits for a subscriber: one whose output has no
+  // room drops the record there (a console port marks the gap).
   struct Subscriber {
     void* context;
     void (*write)(void*, const LogRecord&);
-    bool (*ready)(void*, const LogRecord&, bool pressed) = nullptr;
   };
 
   // Constructor arguments determine subscriber storage at compile time.
@@ -190,18 +184,6 @@ namespace tasuki::core {
     }
 
     bool dispatch() { return logger_.dispatch(); }
-
-    // A record is queued and every subscriber can take it; loggers without
-    // a ready check are ready whenever they hold a record.
-    bool ready() {
-      if constexpr (requires(L & logger) {
-                      { logger.ready() } -> std::same_as<bool>;
-                    }) {
-        return logger_.ready();
-      } else {
-        return !logger_.empty();
-      }
-    }
 
     auto counters()
       requires requires(L& logger) {

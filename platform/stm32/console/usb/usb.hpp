@@ -11,15 +11,14 @@ driver:
   # UsbStreamFor checks tx_buffer against the board's kUsbTxCapacity.
   type: tasuki::platform::stm32::UsbStreamFor<$tx_buffer>
   header: platform/stm32/console/usb/usb.hpp
-  init: "{platform, {$lossy, tasuki::io::stream::Overflow::$overflow}}"
+  init: "{platform, {tasuki::io::stream::Overflow::$overflow}}"
 properties:
   instance: {type: instance, required: true}
   dm: {type: pin, required: true}
   dp: {type: pin, required: true}
   vbus: {type: pin, description: VBUS sense input; absent when the core needs none.}
   tx_buffer: {type: information, default: 4096 bytes, min: 1024 bytes, description: Output buffered while the host is slow; must equal the board's kUsbTxCapacity.}
-  lossy: {type: bool, default: false, description: "Like a serial line: log output that finds no room (a host that is not reading) is lost, instead of being held in the log queue until it fits."}
-  overflow: {type: enum, values: [hold, drop, mark], default: mark, description: "What happens to a log line this port has no room for once the log queue is nearly full: hold (wait; the logger drops new records on every port), drop (lost here only), mark (lost here, then \"<< N bytes dropped >>\" when there is room)."}
+  overflow: {type: enum, values: [drop, mark], default: mark, description: "What happens to a diagnostic log line this port has no room for: it is lost here only (nothing waits for a slow port), quietly (drop) or followed by \"<< N bytes dropped >>\" when there is room (mark)."}
 provides:
   stream:
     interface: stream
@@ -48,7 +47,7 @@ namespace tasuki::platform::stm32 {
   // middleware routes callbacks through one pointer.
   class UsbStream {
    public:
-    // delivery: the `lossy` and `overflow` properties above
+    // delivery: the `overflow` property above
     // (io::stream::Delivery).
     explicit UsbStream(Platform& platform, io::stream::Delivery delivery = {});
 

@@ -39,9 +39,9 @@ namespace tasuki::console {
   // line only while its stream has room for a whole reply (the port's reply
   // budget), and a synchronous reply may write at most that much; the rest is
   // dropped and marked. Diagnostic log lines (output()) go to every connected
-  // port, written atomically; a port that cannot take one loses it as its
-  // overflow policy allows (io::stream::Overflow), and the console waits for
-  // the others. Each port has its own line collection and, where the far end
+  // port, written atomically; a port that cannot take one loses it, marked
+  // or not as its overflow policy says (io::stream::Overflow), and nothing
+  // waits for it. Each port has its own line collection and, where the far end
   // is a terminal (Stream::echo), its own echo of the line being typed, kept
   // below other output. A stream whose connection changes (a TCP or USB
   // connection, a link reset) starts with an empty line. Input is polled
@@ -103,8 +103,8 @@ namespace tasuki::console {
 
     // Writes the diagnostic record to every connected port with room for
     // it, after the marker of lines that port lost before (Overflow::mark).
-    // A port without room loses the line (ready() decides when that may
-    // happen).
+    // A port without room loses the line, and only that port: nothing waits
+    // for a slow port.
     void output(const core::LogRecord& record) {
       for (auto& state : streams_) {
         if (!Connected(state)) {
@@ -120,30 +120,6 @@ namespace tasuki::console {
         }
         (void)Write(state, marker, record, core::LineKind::diagnostic);
       }
-    }
-
-    // The log subscriber's ready check: whether every connected port has
-    // room for this whole record now, with the erase of a shown input line
-    // and any pending dropped-bytes marker. Unconnected and lossy ports
-    // never hold logs back, and while the log queue is nearly full (pressed)
-    // only ports whose overflow policy is hold do (io::stream::Overflow).
-    bool ready(const core::LogRecord& record, bool pressed = false) {
-      for (auto& state : streams_) {
-        if (state.stream.connection() == 0 || state.stream.lossy() ||
-            (pressed &&
-             state.stream.overflow() != io::stream::Overflow::hold)) {
-          continue;
-        }
-        // Sizes without formatting: the scheduler asks this often.
-        const std::size_t size =
-            state.formatter->size(record, core::LineKind::diagnostic);
-        const Marker marker(state.lost_bytes);
-        if (!state.stream.room_for(Erase(state) + marker.view().size() +
-                                   size)) {
-          return false;
-        }
-      }
-      return true;
     }
 
     // The console session of stream `index`.
@@ -554,10 +530,6 @@ namespace tasuki::console {
     void replied() { streams_.replied(); }
 
     void output(const core::LogRecord& record) { streams_.output(record); }
-
-    bool ready(const core::LogRecord& record, bool pressed = false) {
-      return streams_.ready(record, pressed);
-    }
 
     std::uint32_t dropped_lines(std::size_t index) const {
       return streams_.dropped_lines(index);

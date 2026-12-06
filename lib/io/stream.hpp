@@ -20,21 +20,18 @@ namespace tasuki::io::stream {
     std::uint32_t line_errors = 0;  // framing, overrun, parity
   };
 
-  // What the console does with a log line a port has no room for once the
-  // logger's queue is nearly full (docs/spec/io.md, IO-015-03). hold: keep
-  // waiting; the logger drops new records instead, on every port. drop: drop
-  // the line on this port only and deliver it to the others. mark: drop it
-  // like drop, then, when there is room, write "<< N bytes dropped >>" where
-  // the lines were.
-  enum class Overflow : std::uint8_t { hold, drop, mark };
+  // What the console does with a diagnostic log line a port has no room for
+  // (docs/spec/io.md, IO-015-03): it is lost on that port only, never waited
+  // for. drop: quietly. mark: then, when there is room, "<< N bytes dropped
+  // >>" where the lines were.
+  enum class Overflow : std::uint8_t { drop, mark };
 
-  // A port's delivery policy, set by its node (`lossy`, `overflow`), and its
-  // reply budget: how much output room a console session waits for before
-  // taking its next command, and the most one command's synchronous reply
-  // may write (docs/design/sessions.md). Providers set it from their
-  // transmit buffer: half of it, at most their largest write.
+  // A port's delivery policy, set by its node (`overflow`), and its reply
+  // budget: how much output room a console session waits for before taking
+  // its next command, and the most one command's synchronous reply may write
+  // (docs/spec/io.md, IO-015-17). Providers set it from their transmit
+  // buffer: half of it, at most their largest write.
   struct Delivery {
-    bool lossy = false;
     Overflow overflow = Overflow::mark;
     std::uint16_t reply_budget = 512;
   };
@@ -60,11 +57,8 @@ namespace tasuki::io::stream {
   //   afresh.
   // echo: the far end is a terminal that expects the device to echo what is
   //   typed (UART, USB); false where the client echoes locally (TCP).
-  // lossy: output that finds no room is simply lost, as on a serial line
-  //   nobody listens to, so consumers such as the console's log output do
-  //   not wait for room here. Otherwise they wait (docs/spec/io.md).
-  // overflow: what a consumer that waits does with a line this stream has no
-  //   room for once it can wait no longer (Overflow below).
+  // overflow: what the console does with a diagnostic line this stream has
+  //   no room for (Overflow above).
   // Lifetime: the provider outlives every handle.
   class Stream {
    public:
@@ -113,8 +107,6 @@ namespace tasuki::io::stream {
     std::size_t writable() const {
       return operations_ ? operations_->writable(owner_, index_) : 0;
     }
-
-    bool lossy() const { return delivery_.lossy; }
 
     Overflow overflow() const { return delivery_.overflow; }
 

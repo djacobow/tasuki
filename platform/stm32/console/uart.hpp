@@ -12,14 +12,13 @@ description: The board's console USART as a byte stream; RX interrupt per byte, 
 driver:
   type: tasuki::platform::stm32::UartStream
   header: platform/stm32/console/uart.hpp
-  init: "{platform, {$lossy, tasuki::io::stream::Overflow::$overflow}}"
+  init: "{platform, {tasuki::io::stream::Overflow::$overflow}}"
 properties:
   instance: {type: instance, required: true, enum: [USART2, USART3]}
   tx: {type: pin, required: true}
   rx: {type: pin, required: true}
   baud: {type: frequency, required: true, description: Line rate in baud (symbols per second).}
-  lossy: {type: bool, default: false, description: "Like a serial line nobody may be listening to: log output that finds no room is lost, instead of holding every console port's logs to this line's rate."}
-  overflow: {type: enum, values: [hold, drop, mark], default: mark, description: "What happens to a log line this port has no room for once the log queue is nearly full: hold (wait; the logger drops new records on every port), drop (lost here only), mark (lost here, then \"<< N bytes dropped >>\" when there is room)."}
+  overflow: {type: enum, values: [drop, mark], default: mark, description: "What happens to a diagnostic log line this port has no room for: it is lost here only (nothing waits for a slow port), quietly (drop) or followed by \"<< N bytes dropped >>\" when there is room (mark)."}
 provides:
   stream:
     interface: stream
@@ -45,7 +44,7 @@ namespace tasuki::platform::stm32 {
   // board-owned.
   class UartStream final {
    public:
-    // delivery: the `lossy` and `overflow` properties above
+    // delivery: the `overflow` property above
     // (io::stream::Delivery).
     explicit UartStream(Platform& platform, io::stream::Delivery delivery = {});
 
@@ -123,10 +122,6 @@ namespace tasuki::platform::stm32 {
     void replied() { streams_.replied(); }
 
     void output(const core::LogRecord& record) { streams_.output(record); }
-
-    bool ready(const core::LogRecord& record, bool pressed) {
-      return streams_.ready(record, pressed);
-    }
 
     std::uint32_t take_dropped() { return streams_.take_dropped(); }
 

@@ -756,18 +756,11 @@ Scheduler snapshots and resets cover only task, event, and timer statistics;
 the scheduler's table helper uses the optional logging API. A scheduler without
 an attached logger has no log-draining work. An attached logger is a background
 source: it delivers one record in its turn, after which the scheduler checks due
-normal tasks/events again. Its turn comes only when the oldest record is ready:
-every subscriber with a ready check (`Subscriber::ready`) can take it whole now.
-A record a subscriber is not ready for stays queued. Once fewer than an eighth
-of the queue's records are free (at least one), the check is told the queue is
-pressed, and a subscriber may then take the record by dropping it on its slow
-outputs (the console's per-port `overflow` policy); a full queue drops new
-records. Ready checks run outside the scheduler guard, and only when no normal
-task or event is due, since only then can the logger take the turn. A record
-queued during a pass prevents sleep; records held for a subscriber wait like
-any other work, and the subscriber notifies the platform when room appears
-(the console's ports do, on transfer completion). See
-[byte streams](docs/spec/io.md#io-015) for the console's rule. Successful enqueue, including from interrupt
+normal tasks/events again. It takes a turn whenever it holds a record:
+subscribers never hold one back, and one whose output has no room drops the
+record there (the console's per-port `overflow` policy,
+[IO-015-03](docs/spec/io.md#io-015-03)); a full queue drops new records. A
+record queued during a pass prevents sleep. Successful enqueue, including from interrupt
 context, notifies the platform so idle delivery cannot be stranded by a race with
 sleep entry. Initialization failure and shutdown flush remaining records.
 
@@ -814,9 +807,8 @@ sleep entry. Initialization failure and shutdown flush remaining records.
 - <a name="core-024-15" href="#core-024-15">CORE-024-15</a> each record captures the platform's monotonic microsecond timestamp when the
   logging call occurs; subscribers receive that original timestamp for later output
 - <a name="core-024-16" href="#core-024-16">CORE-024-16</a> when the log buffer is full, reject the new message and increment a dropped-log
-  counter, preserving records already queued. Records waiting for a subscriber's
-  room count toward the buffer; shutdown and failure-path flushes deliver them
-  regardless of readiness
+  counter, preserving records already queued. Shutdown and failure-path
+  flushes deliver every queued record
 - <a name="core-024-17" href="#core-024-17">CORE-024-17</a> messages exceeding the per-record storage size are truncated, preserving the
   beginning of the message, and increment a truncated-message counter
 - <a name="core-024-18" href="#core-024-18">CORE-024-18</a> Where a log call goes follows where it runs, never its severity. In a

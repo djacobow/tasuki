@@ -344,21 +344,6 @@ namespace tasuki::core {
         bool has_event = false;
         [[maybe_unused]] bool deliver_log = false;
         Job* job = nullptr;
-        // Subscriber ready checks run here, outside the guard. Only this loop
-        // removes records and room only grows meanwhile, so a true answer
-        // still holds when the record is delivered below. They format the
-        // oldest record, so they run only when the logger could take this
-        // turn: with a task or event due, that runs instead (and this pass
-        // does not idle), and checking every pass would slow every task while
-        // a record is held, keeping tasks due and the logger from its turn.
-        bool log_ready = false;
-        [[maybe_unused]] bool log_held = false;
-        if constexpr (kHasLogging) {
-          if (!ForegroundDue()) {
-            log_ready = logging_.ready();
-            log_held = !log_ready && !logging_.empty();
-          }
-        }
         Time scheduled = 0;
         std::uint64_t generation = 0;
         {
@@ -390,7 +375,9 @@ namespace tasuki::core {
             task_index = kTasks;
           } else {
             if (task_index == kTasks) {
-              task_index = SelectBackground(now, log_ready);
+              // The logger takes a turn whenever it holds a record:
+              // subscribers never hold one back (core::Subscriber).
+              task_index = SelectBackground(now, !logging_.empty());
               deliver_log = task_index == kTasks;
               if (task_index == kJobSlot) {
                 job = TakeJob();
@@ -422,7 +409,7 @@ namespace tasuki::core {
         }
         if constexpr (kHasLogging) {
           if (deliver_log) {
-            (void)logging_.dispatch();  // Selected because a record is ready.
+            (void)logging_.dispatch();  // Selected because a record is queued.
             continue;
           }
         }
@@ -440,12 +427,9 @@ namespace tasuki::core {
           if (stop_requested_) {
             continue;
           }
-          // A record queued since this pass began prevents sleep. Records
-          // held for a full port wait like any other work instead: the
-          // port's transfer completion notifies the platform, so idle()
-          // returns as soon as room appears.
+          // A record queued since this pass began prevents sleep.
           if constexpr (kHasLogging) {
-            if (!log_held && !logging_.empty()) {
+            if (!logging_.empty()) {
               continue;
             }
           }
@@ -712,27 +696,8 @@ namespace tasuki::core {
       Time nested = 0;
     };
 
-    // Whether a normal task or an event is due, so this pass runs it rather
-    // than a background turn. Takes the guard.
-    bool ForegroundDue() {
-      Guard guard(platform_);
-      const Time now = platform_.now();
-      for (std::size_t index = 0; index < kTasks; ++index) {
-        if (tasks_[index].task_class == TaskClass::normal &&
-            tasks_[index].active && tasks_[index].due <= now) {
-          return true;
-        }
-      }
-      for (std::size_t index = 0; index < event_count_; ++index) {
-        if (events_[index].due <= now) {
-          return true;
-        }
-      }
-      return false;
-    }
-
-    // Caller holds the guard. Slot kTasks represents the logger, eligible when
-    // its oldest record is ready for every subscriber, and kJobSlot the active
+    // Caller holds the guard. Slot kTasks represents the logger, eligible
+    // whenever it holds a record, and kJobSlot the active
     // jobs together; kJobSlot + 1 means idle. Resume the scan after the last
     // source that took a turn.
     std::size_t SelectBackground(Time now, bool log_ready) {
