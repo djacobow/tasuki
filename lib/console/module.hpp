@@ -12,9 +12,10 @@ namespace tasuki::console {
 
   // Shared console task and registration. Derived supplies name(),
   // get_line() (std::optional<InputLine>: the next complete line and its
-  // session), take_dropped(), output(LogRecord) and optionally
-  // ready(LogRecord, bool pressed), which holds records in the log queue until
-  // it is true (core::Subscriber).
+  // session), take_dropped(), output(LogRecord), and optionally replied(),
+  // called once the line's command has returned, and ready(LogRecord, bool
+  // pressed), which holds records in the log queue until it is true
+  // (core::Subscriber).
   // Transport work stays in Derived; tokenization remains exclusively in
   // CommandDispatcher. One line per invocation, polled every millisecond once
   // dispatch starts.
@@ -64,11 +65,16 @@ namespace tasuki::console {
       }
       // The line's echo, dispatch and command run in the session it came
       // from (docs/design/sessions.md).
-      auto in = this->scheduler().enter(input->session);
-      if (input->line.size) {
-        I_("> {}", input->line.view());
+      {
+        auto in = this->scheduler().enter(input->session);
+        if (input->line.size) {
+          I_("> {}", input->line.view());
+        }
+        source_.dispatch(input->line.view());
       }
-      source_.dispatch(input->line.view());
+      if constexpr (requires { transport.replied(); }) {
+        transport.replied();
+      }
     }
 
     core::CommandSource source_;

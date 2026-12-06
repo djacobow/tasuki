@@ -46,7 +46,8 @@ namespace tasuki::core {
   X(rejected)                   \
   X(counter_exhausted)          \
   X(invalid_context)            \
-  X(depth_limit)
+  X(depth_limit)                \
+  X(disconnected)
   TASUKI_ENUM(Status, std::int32_t, TASUKI_STATUS_VALUES)
 #undef TASUKI_STATUS_VALUES
 

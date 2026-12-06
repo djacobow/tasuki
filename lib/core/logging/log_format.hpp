@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 #include "core/format/format.hpp"
@@ -162,6 +163,79 @@ namespace tasuki::core {
     std::array<char, ContextWidth + 40> bytes_{};
     std::size_t size_ = 0;
   };
+
+  // Whom a written line is for: the session whose command it answers, or
+  // everyone, as a diagnostic line (docs/design/sessions.md, "Formatters").
+  enum class LineKind : std::uint8_t { reply, diagnostic };
+
+  // A formatted line as pieces, written together (never split); they borrow
+  // the record and a LogScratch.
+  struct LogLine {
+    std::array<std::string_view, 4> pieces{};
+    std::size_t count = 0;
+
+    std::span<const std::string_view> view() const {
+      return {pieces.data(), count};
+    }
+  };
+
+  // Storage a formatter's pieces borrow: enough for a LogPrefix and a
+  // LogLocation.
+  struct LogScratch {
+    std::array<char, 128> bytes{};
+  };
+
+  // Turns a record into the line an output writes, line ending included.
+  // size() is the length format() produces, without formatting: an output
+  // checks its room with it. Each console output has one; switching is
+  // choosing another constant.
+  struct LogFormatter {
+    std::size_t (*size)(const LogRecord&, LineKind);
+    LogLine (*format)(const LogRecord&, LineKind, LogScratch&);
+  };
+
+  namespace detail {
+    // The standard log line, for replies and diagnostic lines alike:
+    // LogPrefix, the message, the LogLocation if Locations, and "\r\n".
+    template <bool Locations>
+    struct StandardLogFormat {
+      static std::size_t Size(const LogRecord& record, LineKind) {
+        return LogPrefix<>::size(record) + record.message.size() +
+               (Locations ? LogLocation::size(record) : 0) + 2;
+      }
+
+      static LogLine Format(const LogRecord& record, LineKind,
+                            LogScratch& scratch) {
+        LogLine line;
+        std::size_t used = 0;
+        auto keep = [&](std::string_view text) {
+          for (const char c : text) {
+            scratch.bytes[used++] = c;
+          }
+          return std::string_view(scratch.bytes.data() + used - text.size(),
+                                  text.size());
+        };
+        line.pieces[line.count++] = keep(LogPrefix<>(record).view());
+        line.pieces[line.count++] = record.message;
+        if constexpr (Locations) {
+          if (record.location.file) {
+            line.pieces[line.count++] = keep(LogLocation(record).view());
+          }
+        }
+        line.pieces[line.count++] = "\r\n";
+        return line;
+      }
+    };
+  }  // namespace detail
+
+  // Today's log line: timestamp, severity, context, message and, for W_, E_
+  // and F_, where it was logged; and the same without the location.
+  inline constexpr LogFormatter kLogFormat{
+      detail::StandardLogFormat<true>::Size,
+      detail::StandardLogFormat<true>::Format};
+  inline constexpr LogFormatter kLogFormatWithoutLocations{
+      detail::StandardLogFormat<false>::Size,
+      detail::StandardLogFormat<false>::Format};
 
 
 }  // namespace tasuki::core

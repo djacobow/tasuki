@@ -17,14 +17,21 @@ namespace tasuki::core {
   enum class JobStep {
     done,      // finished: the job is no longer active
     more,      // more to do: run another step on a later background turn
-    log_full,  // more to do once the log queue has room again; no turn
-               // until then
+    log_full,  // more to do once its output has room again: the line a log
+               // call refused (Status::full) fits its session's stream, or,
+               // without a session, the log queue has room; no turn until
+               // then
   };
+
+  class Listing;
 
   // What one step may do now. log_room() is how many records it can log
   // without the queue dropping any (unlimited without a buffering logger),
   // less a quarter of the queue kept free for other logging. Records logged
-  // elsewhere meanwhile share that room.
+  // elsewhere meanwhile share that room. In a session, a step's log calls
+  // write to its stream instead: each line goes whole or not at all, and a
+  // line that does not fit returns Status::full, so the step keeps its place
+  // and returns log_full.
   class JobTurn {
    public:
     static constexpr std::size_t kUnlimited =
@@ -83,6 +90,7 @@ namespace tasuki::core {
    private:
     template <typename, typename, typename, typename, std::size_t, std::size_t>
     friend class Scheduler;
+    friend class Listing;
 
     void* context_;
     Step step_;
@@ -95,6 +103,53 @@ namespace tasuki::core {
     bool waiting_log_ = false;      // reported log_full; runnable once room
     std::uint32_t generation_ = 0;  // bumped by each start()
     ReplyTo reply_{};               // the starter's session, for every step
+    std::size_t needed_ = 0;        // bytes of the session line it waits for
+    Listing* listing_ = nullptr;    // set for a Listing's job
+  };
+
+  // A report run as a job (SchedulerInterface::list()): the scheduler calls
+  // the report function once per step, and the function logs every line
+  // each time; lines delivered by earlier steps are skipped, and the step
+  // ends at the first line that does not fit. So a report written as plain
+  // log calls goes out whole however little room its output has, a line at
+  // a time, without keeping its own place. A report whose lines change
+  // between steps (live counters) shows each line as it was when it went
+  // out. Every session has one, and the scheduler one for work outside a
+  // session; storage belongs to that owner.
+  class Listing {
+   public:
+    using Report = void (*)(void* owner, std::uint32_t argument);
+
+    Listing() : job_(this, &Listing::Step, "core", "listing") {
+      job_.listing_ = this;
+    }
+
+    Listing(const Listing&) = delete;
+    Listing& operator=(const Listing&) = delete;
+
+    // True from list() until the report has gone out, or its session's
+    // connection has changed.
+    bool active() const { return job_.active(); }
+
+   private:
+    template <typename, typename, typename, typename, std::size_t, std::size_t>
+    friend class Scheduler;
+
+    static JobStep Step(void* context, const JobTurn&) {
+      auto& self = *static_cast<Listing*>(context);
+      self.line_ = 0;
+      self.stopped_ = false;
+      self.report_(self.owner_, self.argument_);
+      return self.stopped_ ? JobStep::log_full : JobStep::done;
+    }
+
+    Job job_;
+    void* owner_ = nullptr;
+    Report report_ = nullptr;
+    std::uint32_t argument_ = 0;
+    std::uint32_t delivered_ = 0;  // lines already out
+    std::uint32_t line_ = 0;       // lines this step has logged
+    bool stopped_ = false;         // a line did not fit this step
   };
 
 

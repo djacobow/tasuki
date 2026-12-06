@@ -30,15 +30,28 @@
 // and evaluate arguments once, even when filtered at runtime. F_ sets severity
 // only; it never halts. W_, E_ and F_ also record where they were called
 // (LogRecord::location), which output may show; D_ and I_ narrate and do not.
+//
+// Where a line goes follows where the code runs, never its severity
+// (PROJECT.md, CORE-024): inside a console session (a command, a job it
+// started, or a scope entered from its reply handle) D_ to F_ reply to that
+// session alone; elsewhere, and always from an interrupt, they go to the
+// diagnostic log every console port shows. GI_, GW_ and GE_ always go to the
+// diagnostic log, for what every operator should see.
 #if TASUKI_LOGGING
 #define TASUKI_LOG(target, level, ...) ((target).log(level, __VA_ARGS__))
 #define TASUKI_LOG_AT(target, level, ...) \
   ((target).log(level, TASUKI_HERE, __VA_ARGS__))
+#define TASUKI_LOG_GLOBAL(target, level, ...) \
+  ((target).log_global(level, __VA_ARGS__))
+#define TASUKI_LOG_GLOBAL_AT(target, level, ...) \
+  ((target).log_global(level, TASUKI_HERE, __VA_ARGS__))
 #else
 // A call rather than the bare value, so a disabled log statement is not
 // flagged as having no effect (-Wunused-value).
 #define TASUKI_LOG(target, level, ...) (::tasuki::core::LogDisabled())
 #define TASUKI_LOG_AT(target, level, ...) (::tasuki::core::LogDisabled())
+#define TASUKI_LOG_GLOBAL(target, level, ...) (::tasuki::core::LogDisabled())
+#define TASUKI_LOG_GLOBAL_AT(target, level, ...) (::tasuki::core::LogDisabled())
 
 namespace tasuki::core {
   constexpr Status LogDisabled() { return Status::ok; }
@@ -54,12 +67,25 @@ namespace tasuki::core {
   TASUKI_LOG_AT(this->scheduler(), ::tasuki::core::Level::error, __VA_ARGS__)
 #define F_(...) \
   TASUKI_LOG_AT(this->scheduler(), ::tasuki::core::Level::fatal, __VA_ARGS__)
+#define GI_(...) \
+  TASUKI_LOG_GLOBAL(this->scheduler(), ::tasuki::core::Level::info, __VA_ARGS__)
+#define GW_(...)                                                          \
+  TASUKI_LOG_GLOBAL_AT(this->scheduler(), ::tasuki::core::Level::warning, \
+                       __VA_ARGS__)
+#define GE_(...)                                                        \
+  TASUKI_LOG_GLOBAL_AT(this->scheduler(), ::tasuki::core::Level::error, \
+                       __VA_ARGS__)
 
 namespace tasuki::core {
 
 
   // Ordered severity threshold; fatal has no special control-flow behavior.
   enum class Level { debug, info, warning, error, fatal };
+
+  // Who a log call is for: whoever the current work answers to (its session,
+  // or the diagnostic log outside one), or the diagnostic log always (GI_,
+  // GW_, GE_).
+  enum class Audience : std::uint8_t { context, global };
 
   // Where a log call was made (TASUKI_HERE); file is null when unknown. The
   // file name is a string literal with static storage.

@@ -28,10 +28,15 @@ namespace tasuki::io::stream {
   // the lines were.
   enum class Overflow : std::uint8_t { hold, drop, mark };
 
-  // A port's delivery policy, set by its node (`lossy`, `overflow`).
+  // A port's delivery policy, set by its node (`lossy`, `overflow`), and its
+  // reply budget: how much output room a console session waits for before
+  // taking its next command, and the most one command's synchronous reply
+  // may write (docs/design/sessions.md). Providers set it from their
+  // transmit buffer: half of it, at most their largest write.
   struct Delivery {
     bool lossy = false;
     Overflow overflow = Overflow::mark;
+    std::uint16_t reply_budget = 512;
   };
 
   // A byte stream as a copyable, non-owning handle.
@@ -105,6 +110,8 @@ namespace tasuki::io::stream {
     bool lossy() const { return delivery_.lossy; }
 
     Overflow overflow() const { return delivery_.overflow; }
+
+    std::size_t reply_budget() const { return delivery_.reply_budget; }
 
     // Whether one write() of this many bytes would be taken now.
     bool room_for(std::size_t bytes) const { return writable() >= bytes; }

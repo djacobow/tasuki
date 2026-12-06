@@ -26,40 +26,21 @@ namespace tasuki::core {
     job
   };
 
-  // A console session as the core sees it (docs/design/sessions.md): a fixed
-  // object, one per console stream, whose connection number changes on every
-  // connect, reset or reopen. The owner outlives every handle to it.
-  class Session {
-   public:
-    using Connection = std::uint32_t (*)(const void* owner);
-
-    constexpr Session(const void* owner, Connection connection)
-        : owner_(owner), connection_(connection) {}
-
-    Session(const Session&) = delete;
-    Session& operator=(const Session&) = delete;
-
-    // The stream's current connection; 0 while nothing is connected.
-    std::uint32_t connection() const { return connection_(owner_); }
-
-   private:
-    const void* owner_;
-    Connection connection_;
-  };
+  // A console session (core/schedule/session.hpp).
+  class Session;
 
   // Where the current work's replies belong: a session and the connection it
   // was captured on. Empty outside a session (initialization, tasks, events,
   // interrupts); expired once the session's connection has changed, so a
   // reply can never reach a later connection.
   struct ReplyTo {
-    const Session* session = nullptr;
+    Session* session = nullptr;
     std::uint32_t connection = 0;
 
     bool empty() const { return session == nullptr; }
 
-    bool expired() const {
-      return session != nullptr && session->connection() != connection;
-    }
+    // Defined with Session (core/schedule/session.hpp).
+    bool expired() const;
 
     friend bool operator==(const ReplyTo&, const ReplyTo&) = default;
   };

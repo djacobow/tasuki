@@ -219,7 +219,6 @@ TEST_CASE("the console is ready for a record only when every port has room") {
   // A shown input line is erased first, so the erase must fit too.
   usb.connection = 1;
   usb.capacity = line;
-  uart.capacity = line;
   uart.type("ab");
   CHECK_FALSE(console.get_line());  // echoes "ab", no complete line
   uart.capacity = uart.output.size() + line;

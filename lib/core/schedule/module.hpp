@@ -14,6 +14,7 @@
 #include "core/logging/log.hpp"
 #include "core/platform/platform.hpp"
 #include "core/schedule/job.hpp"
+#include "core/schedule/session.hpp"
 
 namespace tasuki::core {
 
@@ -113,13 +114,14 @@ namespace tasuki::core {
       void (*reset)(void*);
       void (*log_statistics)(void*);
 #if TASUKI_LOGGING
-      Status (*log)(void*, Level, SourceLocation, const FormatArgs&);
+      Status (*log)(void*, Audience, Level, SourceLocation, const FormatArgs&);
 #endif
       Status (*invoke)(void*, Context, Status (*)(void*), void*);
       Status (*start_job)(void*, Job&);
       Status (*cancel_job)(void*, Job&);
       ReplyTo (*reply_to)(void*);
       void (*reply)(void*, const ReplyTo&);
+      Status (*list)(void*, void*, Listing::Report, std::uint32_t);
     };
 
    public:
@@ -149,10 +151,10 @@ namespace tasuki::core {
             [](void* self) { static_cast<Impl*>(self)->reset_statistics(); },
             [](void* self) { static_cast<Impl*>(self)->log_statistics(); },
 #if TASUKI_LOGGING
-            [](void* self, Level level, SourceLocation location,
-               const FormatArgs& message) {
-              return static_cast<Impl*>(self)->LogArgs(level, location,
-                                                       message);
+            [](void* self, Audience audience, Level level,
+               SourceLocation location, const FormatArgs& message) {
+              return static_cast<Impl*>(self)->LogArgs(audience, level,
+                                                       location, message);
             },
 #endif
             [](void* self, Context context, Status (*callback)(void*),
@@ -169,6 +171,11 @@ namespace tasuki::core {
             [](void* self) { return static_cast<Impl*>(self)->CurrentReply(); },
             [](void* self, const ReplyTo& reply) {
               static_cast<Impl*>(self)->Reply(reply);
+            },
+            [](void* self, void* owner, Listing::Report report,
+               std::uint32_t argument) {
+              return static_cast<Impl*>(self)->StartListing(owner, report,
+                                                            argument);
             }
       };
       object_ = &implementation;
@@ -213,6 +220,30 @@ namespace tasuki::core {
     // End an active job; a step already running finishes. not_found when
     // inactive, invalid_context from an interrupt.
     Status cancel(Job& job) { return operations_->cancel_job(object_, job); }
+
+    // Run a report as a job (core::Listing): `return
+    // scheduler().list<&Board::StatsReport>(*this);` from a command. Report
+    // is void (M::*)() or void (M::*)(std::uint32_t argument); it logs every
+    // line each time it is called, and its output goes out whole, a line
+    // at a time, as room allows. It uses the current session's listing, or
+    // outside a session the scheduler's own: busy while that one is active,
+    // invalid_context from an interrupt.
+    template <auto Report, typename M>
+    [[nodiscard]] Status list(M& module, std::uint32_t argument = 0) {
+      return operations_->list(
+          object_, &module,
+          [](void* owner, std::uint32_t value) {
+            auto& self = *static_cast<M*>(owner);
+            if constexpr (std::is_invocable_v<decltype(Report), M&,
+                                              std::uint32_t>) {
+              (self.*Report)(value);
+            } else {
+              (void)value;
+              (self.*Report)();
+            }
+          },
+          argument);
+    }
 
     // Restores the previous session when the scope ends.
     class [[nodiscard]] ReplyScope {
@@ -310,13 +341,17 @@ namespace tasuki::core {
     // Queue an info-level table; normal filtering and log-buffer limits apply.
     void log_statistics() { operations_->log_statistics(object_); }
 
-    // Buffered logging, permitted from interrupts and during init. The format
-    // string is checked against the arguments at compile time (core::Format:
+    // Logging, permitted from interrupts and during init. The format string
+    // is checked against the arguments at compile time (core::Format:
     // `log(Level::info, "rate {} Hz", rate)`). Captures timestamp, context and
-    // formatted text now; delivers later. Returns truncated for accepted
-    // shortened text, full for a dropped record. Without a logger, or with
-    // logging compiled out, returns ok. Direct calls still evaluate arguments;
-    // use severity macros to elide that evaluation.
+    // formatted text now. Inside a console session (Context::reply) the line
+    // is the session's: written to its stream now, whole or not at all
+    // (core::Session); full when it did not fit, disconnected when the
+    // session's connection has changed. Elsewhere it is buffered for the
+    // diagnostic log and delivered later: truncated for accepted shortened
+    // text, full for a dropped record. Without a logger, or with logging
+    // compiled out, returns ok. Direct calls still evaluate arguments; use
+    // severity macros to elide that evaluation.
     template <typename... Args>
     Status log(Level level, Format<Args...> format, const Args&... args) {
       return log(level, SourceLocation{}, format, args...);
@@ -326,16 +361,21 @@ namespace tasuki::core {
     template <typename... Args>
     Status log(Level level, SourceLocation location, Format<Args...> format,
                const Args&... args) {
-#if TASUKI_LOGGING
-      const auto message = make_format_args<Args...>(format, args...);
-      return operations_->log(object_, level, location, message.view());
-#else
-      (void)level;
-      (void)location;
-      (void)format;
-      ((void)args, ...);
-      return Status::ok;
-#endif
+      return Log(Audience::context, level, location, format, args...);
+    }
+
+    // As log(), but always to the diagnostic log, even in a session (GI_,
+    // GW_, GE_): for what every operator should see.
+    template <typename... Args>
+    Status log_global(Level level, Format<Args...> format,
+                      const Args&... args) {
+      return Log(Audience::global, level, SourceLocation{}, format, args...);
+    }
+
+    template <typename... Args>
+    Status log_global(Level level, SourceLocation location,
+                      Format<Args...> format, const Args&... args) {
+      return Log(Audience::global, level, location, format, args...);
     }
 
    private:
@@ -344,6 +384,23 @@ namespace tasuki::core {
 
     template <typename, typename>
     friend class Module;
+
+    template <typename... Args>
+    Status Log(Audience audience, Level level, SourceLocation location,
+               Format<Args...> format, const Args&... args) {
+#if TASUKI_LOGGING
+      const auto message = make_format_args<Args...>(format, args...);
+      return operations_->log(object_, audience, level, location,
+                              message.view());
+#else
+      (void)audience;
+      (void)level;
+      (void)location;
+      (void)format;
+      ((void)args, ...);
+      return Status::ok;
+#endif
+    }
 
     // Callback scope bridge; validates running state/interrupt context.
     Status Invoke(Context context, Status (*callback)(void*), void* argument) {

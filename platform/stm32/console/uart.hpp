@@ -114,6 +114,8 @@ namespace tasuki::platform::stm32 {
 
     std::optional<console::InputLine> get_line() { return streams_.get_line(); }
 
+    void replied() { streams_.replied(); }
+
     void output(const core::LogRecord& record) { streams_.output(record); }
 
     bool ready(const core::LogRecord& record, bool pressed) {

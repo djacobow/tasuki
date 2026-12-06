@@ -768,8 +768,18 @@ namespace tasuki::core {
     // snapshots and interrupts' notify() consistent.
     static constexpr std::size_t kJobSlot = kTasks + 1;
 
+    // A job waiting for room runs again once the line it was refused fits
+    // its session's stream (or, outside a session, the log queue has room).
+    // A job whose session's connection has changed is taken, to be dropped.
     bool Runnable(const Job& job) {
-      return job.active_ && (!job.waiting_log_ || LogRoom() > 0);
+      if (!job.active_) {
+        return false;
+      }
+      if (job.reply_.empty()) {
+        return !job.waiting_log_ || LogRoom() > 0;
+      }
+      return !job.waiting_log_ || job.reply_.expired() ||
+             job.reply_.session->room(job.reply_.connection) >= job.needed_;
     }
 
     // Caller holds the guard.
@@ -815,18 +825,25 @@ namespace tasuki::core {
       job.linked_ = true;
     }
 
+    // A job started in a session ends, without another step, once that
+    // session's connection changes: nothing reaches the new connection.
     void StepJob(Job& job) {
       std::uint32_t generation;
       {
         Guard guard(platform_);
         generation = job.generation_;
       }
-      const JobTurn turn(LogRoom());
-      JobStep result;
-      {
+      const bool expired = job.reply_.expired();
+      const JobTurn turn(job.reply_.empty() ? LogRoom() : JobTurn::kUnlimited);
+      JobStep result = JobStep::done;
+      if (!expired) {
         ContextGuard context(platform_, {job.module_, job.name_,
                                          CallbackKind::job, this, job.reply_});
+        auto* outer = stepping_;
+        stepping_ = &job;
+        job.needed_ = 0;
         result = job.step_(job.context_, turn);
+        stepping_ = outer;
       }
       Guard guard(platform_);
       job.stepping_ = false;
@@ -870,6 +887,28 @@ namespace tasuki::core {
     }
 
    public:
+    // SchedulerInterface::list(): the current session's listing, or the
+    // scheduler's own outside a session.
+    Status StartListing(void* owner, Listing::Report report,
+                        std::uint32_t argument) {
+      if (platform_.in_interrupt()) {
+        return Status::invalid_context;
+      }
+      const auto context = platform_.context();
+      Listing& listing =
+          context.reply.empty() ? listing_ : context.reply.session->listing_;
+      if (listing.active()) {
+        return Status::busy;
+      }
+      listing.owner_ = owner;
+      listing.report_ = report;
+      listing.argument_ = argument;
+      listing.delivered_ = 0;
+      listing.job_.module_ = context.module;
+      listing.job_.name_ = context.task;
+      return StartJob(listing.job_);
+    }
+
     // SchedulerInterface::start(Job&) and cancel(Job&).
     Status StartJob(Job& job) {
       if (platform_.in_interrupt()) {
@@ -1165,9 +1204,70 @@ namespace tasuki::core {
       platform_.context(context);
     }
 
-    Status LogArgs(Level level, SourceLocation location,
+    // Routes a log call by where it runs (core/logging/log.hpp): the
+    // current session's stream, or the diagnostic log. A job's line that
+    // does not fit is refused (full) rather than dropped, so the job can
+    // log it again; a listing's step skips the lines earlier steps
+    // delivered and stops at the first refused one (core::Listing).
+    Status LogArgs(Audience audience, Level level, SourceLocation location,
                    const FormatArgs& message) {
-      return logging_.write(level, location, message);
+      if (platform_.in_interrupt()) {
+        return logging_.write(level, location, message);
+      }
+      const auto context = platform_.context();
+      Job* job = context.kind == CallbackKind::job ? stepping_ : nullptr;
+      Listing* listing = job ? job->listing_ : nullptr;
+      if (listing) {
+        if (listing->line_++ < listing->delivered_) {
+          return Status::ok;
+        }
+        if (listing->stopped_) {
+          return Status::full;
+        }
+      }
+      Status status;
+      if (audience == Audience::context && !context.reply.empty()) {
+        status = SessionWrite(context, level, location, message, job);
+      } else if (job && LogRoom() == 0) {
+        status = Status::full;
+      } else {
+        status = logging_.write(level, location, message);
+      }
+      if (listing) {
+        if (status == Status::full) {
+          listing->stopped_ = true;
+        } else {
+          ++listing->delivered_;
+        }
+      }
+      return status;
+    }
+
+    // The session shows its own output from info up (D_ only when its level
+    // is debug); a job's line waits for room, anything else is written now
+    // or dropped and marked.
+    Status SessionWrite(const Context& context, Level level,
+                        SourceLocation location, const FormatArgs& message,
+                        Job* job) {
+      auto& session = *context.reply.session;
+      if (level == Level::debug && session.level() != Level::debug) {
+        return Status::ok;
+      }
+      std::array<char, Session::kMessageSize> text;
+      const auto formatted = format_to(text, message);
+      const LogRecord record{platform_.now(),
+                             level,
+                             context.module,
+                             context.task,
+                             {text.data(), formatted.length},
+                             location};
+      const auto status = session.write(record, context.reply.connection,
+                                        job ? Pace::wait : Pace::now);
+      if (status == Status::full && job) {
+        job->needed_ = session.size(record);
+      }
+      return status == Status::ok && formatted.truncated ? Status::truncated
+                                                         : status;
     }
 
     // Called under the platform guard; the final slot is the scheduler's own
@@ -1229,6 +1329,8 @@ namespace tasuki::core {
     std::size_t next_background_ = 0;
     Job* jobs_head_ = nullptr;
     Job* jobs_tail_ = nullptr;
+    Job* stepping_ = nullptr;  // the job whose step is running
+    Listing listing_;          // reports run outside a session
     P& platform_;
     [[no_unique_address]] Logging logging_;
     std::array<Registration, sizeof...(Modules)> modules_{};
