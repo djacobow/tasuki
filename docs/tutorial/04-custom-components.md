@@ -25,7 +25,9 @@ console example.
 
 For a console with unusual polling or output, derive from
 `tasuki::console::Module<Derived, Event>` (`lib/console/module.hpp`) and supply
-`name()`, `poll_line(Line&)`, `take_dropped()` and `output(const LogRecord&)`;
+`name()`, `get_line()` (the next complete line, as a
+`std::optional<console::InputLine>`), `take_dropped()` and
+`output(const LogRecord&)`;
 the base supplies an independent subscriber/source and dispatches at most one
 complete command per invocation. `console::Input`, `console::LineDisplay` and
 `console::BufferedOutput` are reusable fixed-storage helpers.

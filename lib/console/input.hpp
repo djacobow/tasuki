@@ -6,6 +6,8 @@
 #include <string_view>
 #include <utility>
 
+#include "core/platform/platform.hpp"
+
 namespace tasuki::console {
 
 
@@ -15,6 +17,14 @@ namespace tasuki::console {
     std::size_t size = 0;
 
     std::string_view view() const { return {bytes.data(), size}; }
+  };
+
+  // A complete line from a console and the session it runs in: the session
+  // of the stream it arrived on, with that connection (empty for a console
+  // without sessions).
+  struct InputLine {
+    Line line;
+    core::ReplyTo session;
   };
 
   // Line collection from a byte stream, in task context: CR, LF and CRLF end

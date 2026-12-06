@@ -88,7 +88,9 @@ namespace {
     // Must be safe whether or not init() ran.
     void stop() { state_.stops.push_back(state_.id); }
 
-    bool poll_line(tasuki::console::Line&) { return false; }
+    std::optional<tasuki::console::InputLine> get_line() {
+      return std::nullopt;
+    }
 
     std::uint32_t take_dropped() { return 0; }
 

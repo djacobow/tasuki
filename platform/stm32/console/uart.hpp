@@ -112,7 +112,7 @@ namespace tasuki::platform::stm32 {
 
     void stop() { uart_.deinit(); }
 
-    bool poll_line(console::Line& line) { return streams_.poll_line(line); }
+    std::optional<console::InputLine> get_line() { return streams_.get_line(); }
 
     void output(const core::LogRecord& record) { streams_.output(record); }
 

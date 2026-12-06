@@ -172,11 +172,12 @@ session (`log level warning`, say) still sees its replies.
 ## Session scope
 
 The session starts when the console selects a session's input line, not in
-`Invoke`. Today `PortSet::poll_line` returns only the text, and
+`Invoke`. Before phase 1, `PortSet::poll_line` returned only the text, and
 `console::Module::Poll` logs `> command` before dispatching it; a session set in
 `Invoke` would miss that echo.
 
-- `poll_line` returns the line together with its session.
+- `get_line()` returns the line together with its session
+  (`std::optional<console::InputLine>`; phase 1 replaced `poll_line(Line&)`).
 - `Module::Poll` enters the session (a scope guard on `Context::session`)
   before logging `> command`, so the echo is session output, and stays in it
   through dispatch, the handler and any error report.
@@ -484,7 +485,7 @@ thing, as today.
   results go to the log.
 - The choice is a build option of the console (decided with the board's or
   application's memory budget), so the routing code and per-session storage
-  compile out. Host tests build both modes; phase 1 measures the session mode's
+  compile out. Host tests build both modes; phase 2 measures the session mode's
   RAM on the H503 and G0 before choosing their defaults.
 
 Behavior a one-output console keeps from today, including the readiness
@@ -514,14 +515,17 @@ board before the next starts.
    handle, `Port::session()` to `connection()`, the console's stream slots,
    `PortSet`, and the specs, bindings, IO descriptions and tests that name
    them. No behavior change.
-1. **Session plumbing.** The console's one-output build option (no sessions:
+1. **Session plumbing.** A `Session` per console stream (in `StreamSet`'s
+   per-stream state); `get_line()` returns the line and its session;
+   `Module::Poll` enters it before the echo; `Context::reply` and
+   `scheduler().enter()`; jobs record and restore it; interrupts never see
+   one; `ReplyTo` with empty and expired handles. No behavior change: session
+   output still goes to the logger. (Built: the one-output option moved to
+   phase 2, where the per-session storage it compiles out arrives; phase 1
+   adds a session object per stream and a handle per context and job.)
+2. **Session output.** The console's one-output build option (no sessions:
    today's behavior), measured against the session mode's RAM on the H503 and
-   G0. A `Session` per console port (from today's `PortSet`
-   state); `poll_line` returns the session; `Module::Poll` enters it before the
-   echo; `Context::session` and its scope guard; jobs record and restore it;
-   interrupts never see one; `ReplyTo` with empty and expired handles. No
-   behavior change: session output still goes to the logger.
-2. **Session output.** `LogArgs` routes by the table above; `GI_`, `GW_`,
+   G0. `LogArgs` routes by the table above; `GI_`, `GW_`,
    `GE_`; the session sink, per-port reply budget, intake pause and input
    overrun recovery; formatters, with the standard log formatter for every
    session until phase 4; per-session job slots and help cursors; jobs in

@@ -41,6 +41,14 @@ TEST_CASE("the ring passes bytes in order, wraps and counts overflow") {
 }
 
 namespace {
+
+  // The next complete line's text, or "<none>".
+  template <typename Console>
+  std::string NextLine(Console& console) {
+    auto input = console.get_line();
+    return input ? std::string(input->line.view()) : std::string("<none>");
+  }
+
   core::LogRecord Record(std::string_view message) {
     return {0, core::Level::info, "test", "task", message};
   }
@@ -52,22 +60,19 @@ TEST_CASE("one console takes lines from every port and logs to all of them") {
   tcp.echo = false;
   tasuki::console::Console<test::Event, test::Fake, 2> console{
       platform, {uart.stream(), tcp.stream()}};
-  tasuki::console::Line line;
-  CHECK_FALSE(console.poll_line(line));
+  CHECK_FALSE(console.get_line());
   uart.type("he");
-  CHECK_FALSE(console.poll_line(line));
+  CHECK_FALSE(console.get_line());
   CHECK(uart.output == "he");  // a terminal: echoed as typed
   tcp.type("stats\r\n");
-  REQUIRE(console.poll_line(line));
-  CHECK(line.view() == "stats");
+  CHECK(NextLine(console) == "stats");
   CHECK(tcp.output.empty());  // the TCP client echoes locally
   uart.type("lp\r");
-  REQUIRE(console.poll_line(line));
-  CHECK(line.view() == "help");
+  CHECK(NextLine(console) == "help");
   // A log line goes to every connected port, around the typed line.
   uart.output.clear();
   uart.type("ve");
-  CHECK_FALSE(console.poll_line(line));
+  CHECK_FALSE(console.get_line());
   console.output(Record("hello"));
   CHECK(tcp.output.find("hello\r\n") != std::string::npos);
   // UART: the partial "ve" is erased, the log written, then "ve" redrawn.
@@ -86,14 +91,12 @@ TEST_CASE(
   FakeStream usb, tcp;
   tasuki::console::Console<test::Event, test::Fake, 2> console{
       platform, {usb.stream(), tcp.stream()}};
-  tasuki::console::Line line;
   tcp.type("rese");
-  CHECK_FALSE(console.poll_line(line));
+  CHECK_FALSE(console.get_line());
   tcp.reconnect();
   tcp.type("t\n");
-  REQUIRE(console.poll_line(line));
-  CHECK(line.view() == "t");  // not "reset"
-  usb.connection = 0;         // unplugged
+  CHECK(NextLine(console) == "t");  // not "reset"
+  usb.connection = 0;               // unplugged
   usb.output.clear();
   console.output(Record("x"));
   CHECK(usb.output.empty());
@@ -135,12 +138,11 @@ TEST_CASE("ports are polled round robin, one line per tick") {
   FakeStream a, b;
   tasuki::console::Console<test::Event, test::Fake, 2> console{
       platform, {a.stream(), b.stream()}};
-  tasuki::console::Line line;
   a.type("a1\na2\n");
   b.type("b1\n");
   std::vector<std::string> lines;
-  while (console.poll_line(line)) {
-    lines.emplace_back(line.view());
+  while (auto input = console.get_line()) {
+    lines.emplace_back(input->line.view());
   }
   CHECK(lines == std::vector<std::string>{"a1", "b1", "a2"});
 }
@@ -148,8 +150,7 @@ TEST_CASE("ports are polled round robin, one line per tick") {
 TEST_CASE("a console with no ports is valid") {
   test::Fake platform;
   tasuki::console::Console<test::Event, test::Fake, 0> console{platform, {}};
-  tasuki::console::Line line;
-  CHECK_FALSE(console.poll_line(line));
+  CHECK_FALSE(console.get_line());
   console.output(Record("nobody listens"));
 }
 
@@ -189,13 +190,11 @@ TEST_CASE("a receive error on a port discards the line being typed") {
   FakeStream uart;
   tasuki::console::Console<test::Event, test::Fake, 1> console{platform,
                                                                {uart.stream()}};
-  tasuki::console::Line line;
   uart.type("board led ");
-  CHECK_FALSE(console.poll_line(line));
+  CHECK_FALSE(console.get_line());
   ++uart.counters.line_errors;  // a framing error in the next bytes
   uart.type("1 on\nhelp\n");
-  REQUIRE(console.poll_line(line));
-  CHECK(line.view() == "help");  // "board led 1 on" never ran
+  CHECK(NextLine(console) == "help");  // "board led 1 on" never ran
   CHECK(console.take_dropped() == 1);
 }
 
@@ -222,8 +221,7 @@ TEST_CASE("the console is ready for a record only when every port has room") {
   usb.capacity = line;
   uart.capacity = line;
   uart.type("ab");
-  tasuki::console::Line typed;
-  CHECK_FALSE(console.poll_line(typed));  // echoes "ab", no complete line
+  CHECK_FALSE(console.get_line());  // echoes "ab", no complete line
   uart.capacity = uart.output.size() + line;
   CHECK_FALSE(console.ready(record));
   uart.capacity += 5;
@@ -304,14 +302,13 @@ TEST_CASE("a marking port says how many bytes it dropped once it has room") {
   uart.output.clear();
   uart.capacity = 0;
   console.output(Record("fifth"));  // as long as "first"
-  tasuki::console::Line typed;
-  CHECK_FALSE(console.poll_line(typed));
+  CHECK_FALSE(console.get_line());
   CHECK(uart.output.empty());
   uart.capacity = 4096;
-  CHECK_FALSE(console.poll_line(typed));
+  CHECK_FALSE(console.get_line());
   const std::string single =
       "<< " + std::to_string(line) + " bytes dropped >>\r\n";
   CHECK(uart.output == single);
-  CHECK_FALSE(console.poll_line(typed));
+  CHECK_FALSE(console.get_line());
   CHECK(uart.output == single);  // once
 }

@@ -11,7 +11,8 @@ namespace tasuki::console {
 
 
   // Shared console task and registration. Derived supplies name(),
-  // poll_line(Line&), take_dropped(), output(LogRecord) and optionally
+  // get_line() (std::optional<InputLine>: the next complete line and its
+  // session), take_dropped(), output(LogRecord) and optionally
   // ready(LogRecord, bool pressed), which holds records in the log queue until
   // it is true (core::Subscriber).
   // Transport work stays in Derived; tokenization remains exclusively in
@@ -57,14 +58,17 @@ namespace tasuki::console {
       if (dropped) {
         W_("Dropped {} input lines/errors", dropped);
       }
-      Line line;
-      if (!transport.poll_line(line)) {
+      const auto input = transport.get_line();
+      if (!input) {
         return;
       }
-      if (line.size) {
-        I_("> {}", std::string_view(line.bytes.data(), line.size));
+      // The line's echo, dispatch and command run in the session it came
+      // from (docs/design/sessions.md).
+      auto in = this->scheduler().enter(input->session);
+      if (input->line.size) {
+        I_("> {}", input->line.view());
       }
-      source_.dispatch(line.view());
+      source_.dispatch(input->line.view());
     }
 
     core::CommandSource source_;

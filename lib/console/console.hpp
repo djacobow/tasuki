@@ -18,6 +18,7 @@ consumes:
 // clang-format on
 
 #include <array>
+#include <optional>
 #include <utility>
 
 #include "core/logging/log_format.hpp"
@@ -49,11 +50,16 @@ namespace tasuki::console {
     StreamSet(const StreamSet&) = delete;
     StreamSet& operator=(const StreamSet&) = delete;
 
-    // Also writes each pending dropped-bytes marker once its port has room,
-    // so the gap shows even when no further log lines come.
-    bool poll_line(Line& line) {
+    // The next complete line, from the streams in turn, with the session of
+    // the stream it came from; none when no stream has a whole line. Also
+    // writes each pending dropped-bytes marker once its port has room, so
+    // the gap shows even when no further log lines come.
+    std::optional<InputLine> get_line() {
+      // One result, filled in place and returned by every path (so it is
+      // not copied); a stream writes its line only once it is complete.
+      std::optional<InputLine> input;
       if constexpr (N == 0) {
-        return false;
+        return input;
       }
       for (auto& state : streams_) {
         if (state.lost_bytes && Connected(state)) {
@@ -65,14 +71,18 @@ namespace tasuki::console {
           }
         }
       }
+      input.emplace();
       for (std::size_t n = 0; n < N; ++n) {
         const std::size_t index = next_ + n < N ? next_ + n : next_ + n - N;
-        if (Poll(streams_[index], line)) {
+        auto& state = streams_[index];
+        if (Poll(state, input->line)) {
           next_ = index + 1 == N ? 0 : index + 1;
-          return true;
+          input->session = {&state.session, state.connection};
+          return input;
         }
       }
-      return false;
+      input.reset();
+      return input;
     }
 
     // Writes the record to every connected port with room for it, after
@@ -127,6 +137,11 @@ namespace tasuki::console {
       return true;
     }
 
+    // The console session of stream `index`.
+    const core::Session& session(std::size_t index) const {
+      return streams_[index].session;
+    }
+
     // Log lines port `index` has lost for lack of room since startup.
     std::uint32_t dropped_lines(std::size_t index) const {
       return index < N ? streams_[index].lost_lines : 0;
@@ -162,8 +177,14 @@ namespace tasuki::console {
     struct StreamState {
       StreamState(Platform&, io::stream::Stream handle)
           : stream(handle),
-            display(this, [](void* context, std::string_view text) {
-              (void)static_cast<StreamState*>(context)->stream.write(text);
+            display(
+                this,
+                [](void* context, std::string_view text) {
+                  (void)static_cast<StreamState*>(context)->stream.write(text);
+                }),
+            session(this, [](const void* owner) {
+              return static_cast<const StreamState*>(owner)
+                  ->stream.connection();
             }) {}
 
       StreamState(const StreamState&) = delete;
@@ -172,6 +193,7 @@ namespace tasuki::console {
       io::stream::Stream stream;
       Input input;
       LineDisplay display;
+      core::Session session;  // this stream's console session
       std::uint32_t connection = 0, line_errors = 0;
       // Bytes of log lines lost since the last marker (Overflow::mark), and
       // lines lost in all.
@@ -315,7 +337,12 @@ namespace tasuki::console {
     // "terminal": an application's own command module may be "console".
     static constexpr const char* name() { return "terminal"; }
 
-    bool poll_line(Line& line) { return streams_.poll_line(line); }
+    std::optional<InputLine> get_line() { return streams_.get_line(); }
+
+    // The session lines from stream `index` run in.
+    const core::Session& session(std::size_t index) const {
+      return streams_.session(index);
+    }
 
     void output(const core::LogRecord& record) { streams_.output(record); }
 

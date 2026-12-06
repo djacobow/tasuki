@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <limits>
 
+#include "core/platform/platform.hpp"
+
 namespace tasuki::core {
 
 
@@ -92,6 +94,7 @@ namespace tasuki::core {
     bool stepping_ = false;
     bool waiting_log_ = false;      // reported log_full; runnable once room
     std::uint32_t generation_ = 0;  // bumped by each start()
+    ReplyTo reply_{};               // the starter's session, for every step
   };
 
 

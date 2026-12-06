@@ -216,6 +216,14 @@ after a newline remain for subsequent commands, partial lines persist between
 invocations, and CRLF may cross chunk boundaries. No additional TCP command
 queue is required.
 
+<a name="svc-003-04" href="#svc-003-04">SVC-003-04</a> Each stream of a `console::Console` has a console session (`core::Session`,
+[CORE-005-03](../../PROJECT.md#core-005-03)). A console module's `get_line()`
+returns the next complete line (`std::optional<console::InputLine>`) with the
+session of the stream it came from and that stream's current connection; the
+console module enters that session before logging the `> line` record and
+keeps it through dispatch and the command. Output is not yet routed by session
+(docs/design/sessions.md, phase 2).
+
 <a name="bootloader-ota-and-reliability-services"></a>
 <a name="svc-004"></a>
 

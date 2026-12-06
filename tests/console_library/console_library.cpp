@@ -33,7 +33,7 @@ namespace {
 
     void stop() { state_.stops.push_back(state_.id); }
 
-    bool poll_line(console::Line&) { return false; }
+    std::optional<console::InputLine> get_line() { return std::nullopt; }
 
     std::uint32_t take_dropped() { return 0; }
 

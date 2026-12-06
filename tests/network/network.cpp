@@ -24,6 +24,14 @@ namespace net = tasuki::net;
 namespace core = tasuki::core;
 
 namespace {
+
+  // The next complete line's text, or "<none>".
+  template <typename Console>
+  std::string NextLine(Console& console) {
+    auto input = console.get_line();
+    return input ? std::string(input->line.view()) : std::string("<none>");
+  }
+
   bool track_heap = false;
   unsigned heap_calls = 0;
 
@@ -571,9 +579,8 @@ TEST_CASE(
   net::TcpStream tcp{1000};
   tasuki::console::Console<ConsoleEvent, TestPlatform, 1> console(
       platform, {tcp.stream()});
-  tasuki::console::Line line;
   tcp.tick(0);  // Open listener.
-  REQUIRE_FALSE(console.poll_line(line));
+  REQUIRE_FALSE(console.get_line());
   f.queue(Arp());
   service.poll();
   const auto ack = Connect(f, service, 40000);
@@ -589,12 +596,11 @@ TEST_CASE(
   REQUIRE(scheduler.run() == core::Status::ok);
   REQUIRE(receiver.count == 3);
   CHECK(receiver.times == std::array<core::Time, 3>{1000, 2000, 3000});
-  REQUIRE_FALSE(console.poll_line(line));  // Collect unfinished fourth command.
+  REQUIRE_FALSE(console.get_line());  // Collect unfinished fourth command.
   f.queue(Tcp(40000, 101 + burst.size(), ack, 0x18, "add\n"));
   service.poll();
   tcp.tick(0);
-  REQUIRE(console.poll_line(line));
-  CHECK(line.view() == "sink add");
+  CHECK(NextLine(console) == "sink add");
 }
 
 TEST_CASE("Network stop and reconnect cannot abort a local update owner") {

@@ -118,6 +118,8 @@ namespace tasuki::core {
       Status (*invoke)(void*, Context, Status (*)(void*), void*);
       Status (*start_job)(void*, Job&);
       Status (*cancel_job)(void*, Job&);
+      ReplyTo (*reply_to)(void*);
+      void (*reply)(void*, const ReplyTo&);
     };
 
    public:
@@ -163,6 +165,10 @@ namespace tasuki::core {
             },
             [](void* self, Job& job) {
               return static_cast<Impl*>(self)->CancelJob(job);
+            },
+            [](void* self) { return static_cast<Impl*>(self)->CurrentReply(); },
+            [](void* self, const ReplyTo& reply) {
+              static_cast<Impl*>(self)->Reply(reply);
             }
       };
       object_ = &implementation;
@@ -207,6 +213,38 @@ namespace tasuki::core {
     // End an active job; a step already running finishes. not_found when
     // inactive, invalid_context from an interrupt.
     Status cancel(Job& job) { return operations_->cancel_job(object_, job); }
+
+    // Restores the previous session when the scope ends.
+    class [[nodiscard]] ReplyScope {
+     public:
+      ReplyScope(const ReplyScope&) = delete;
+      ReplyScope& operator=(const ReplyScope&) = delete;
+
+      ~ReplyScope() {
+        scheduler_.operations_->reply(scheduler_.object_, previous_);
+      }
+
+     private:
+      friend class SchedulerInterface;
+
+      ReplyScope(SchedulerInterface& scheduler, const ReplyTo& reply)
+          : scheduler_(scheduler), previous_(scheduler.reply_to()) {
+        scheduler_.operations_->reply(scheduler_.object_, reply);
+      }
+
+      SchedulerInterface& scheduler_;
+      ReplyTo previous_;
+    };
+
+    // The session the current work runs in (docs/design/sessions.md): the
+    // console sets it for a command line, and jobs started in it keep it.
+    // Empty elsewhere, and always empty from an interrupt.
+    ReplyTo reply_to() { return operations_->reply_to(object_); }
+
+    // Run the rest of a scope in reply's session, for work that reports back
+    // later: `auto in = scheduler().enter(reply);`. Task context only;
+    // ignored from an interrupt.
+    ReplyScope enter(const ReplyTo& reply) { return ReplyScope(*this, reply); }
 
     // Copy a variant broadcast, optionally excluding a registered sender.
     // Accepted before run() and from interrupts; full rejects the newest event.

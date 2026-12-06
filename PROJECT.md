@@ -125,6 +125,17 @@ off to the scheduler; they do not execute module callbacks in interrupt context.
 Scheduled callbacks and event callbacks execute in the scheduler's execution context.
 Shared scheduler state is protected by short platform-provided critical sections.
 
+<a name="core-005-03" href="#core-005-03">CORE-005-03</a> Work may run in a console session (`core::Session`, one per console stream;
+[SVC-003-04](docs/spec/services.md#svc-003-04)). `scheduler().reply_to()` returns a
+`core::ReplyTo`: the current session and the connection it was captured on.
+It is empty outside a session (initialization, tasks, events, timers, log
+delivery) and always empty from an interrupt, and `expired()` once that
+session's connection has changed. A console command line's echo, dispatch and
+command run in the line's session; jobs keep their starter's
+([CORE-014-06](#core-014-06)). `auto in = scheduler().enter(reply)` runs the rest
+of a scope in `reply`'s session and restores the previous one; it is ignored
+from an interrupt. Output is not yet routed by session (docs/design/sessions.md).
+
 <a name="cooperative-task-yielding"></a>
 <a name="core-006"></a>
 
@@ -438,6 +449,8 @@ dispatcher); nothing is allocated, and it must outlive its activity.
   until then. A step that reports `more` keeps the scheduler from idling.
 - <a name="core-014-05" href="#core-014-05">CORE-014-05</a> Cancelling and restarting a job during its own step restarts it; that step's
   result no longer applies. Stop and initialization failure discard every job.
+- <a name="core-014-06" href="#core-014-06">CORE-014-06</a> `start(job)` records the starter's session
+  ([CORE-005-03](#core-005-03)), and every step runs in it.
 
 <a name="task-timing-statistics"></a>
 <a name="core-015"></a>

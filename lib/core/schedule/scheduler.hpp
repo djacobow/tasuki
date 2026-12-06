@@ -824,8 +824,8 @@ namespace tasuki::core {
       const JobTurn turn(LogRoom());
       JobStep result;
       {
-        ContextGuard context(platform_,
-                             {job.module_, job.name_, CallbackKind::job, this});
+        ContextGuard context(platform_, {job.module_, job.name_,
+                                         CallbackKind::job, this, job.reply_});
         result = job.step_(job.context_, turn);
       }
       Guard guard(platform_);
@@ -884,6 +884,7 @@ namespace tasuki::core {
       }
       job.active_ = true;
       job.waiting_log_ = false;
+      job.reply_ = CurrentReply();  // steps run in the starter's session
       ++job.generation_;
       if (!job.linked_) {
         AppendJob(job);
@@ -1145,8 +1146,23 @@ namespace tasuki::core {
       }
       context.kind = CallbackKind::command;
       context.scheduler = this;
+      context.reply = CurrentReply();  // a command keeps its line's session
       ContextGuard guard(platform_, context);
       return callback(argument);
+    }
+
+    // SchedulerInterface::reply_to() and enter().
+    ReplyTo CurrentReply() const {
+      return platform_.in_interrupt() ? ReplyTo{} : platform_.context().reply;
+    }
+
+    void Reply(const ReplyTo& reply) {
+      if (platform_.in_interrupt()) {
+        return;
+      }
+      auto context = platform_.context();
+      context.reply = reply;
+      platform_.context(context);
     }
 
     Status LogArgs(Level level, SourceLocation location,

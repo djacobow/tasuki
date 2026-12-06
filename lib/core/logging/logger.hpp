@@ -28,7 +28,8 @@ namespace tasuki::core {
       Time timestamp{};
       Level severity{};
       SourceLocation location{};
-      Context context{};
+      const char* module = nullptr;  // the caller's context names
+      const char* task = nullptr;
       std::array<char, MessageSize> text{};
       std::size_t length{};
     };
@@ -52,8 +53,11 @@ namespace tasuki::core {
                  const FormatArgs& message) {
       Stored record;
       record.timestamp = platform_.now();
-      record.context = platform_.in_interrupt() ? Context{"core", "interrupt"}
-                                                : platform_.context();
+      const Context context = platform_.in_interrupt()
+                                  ? Context{"core", "interrupt"}
+                                  : platform_.context();
+      record.module = context.module;
+      record.task = context.task;
       record.severity = level;
       record.location = location;
       {
@@ -183,8 +187,8 @@ namespace tasuki::core {
     static LogRecord View(const Stored& record) {
       return {record.timestamp,
               record.severity,
-              record.context.module,
-              record.context.task,
+              record.module,
+              record.task,
               {record.text.data(), record.length},
               record.location};
     }
