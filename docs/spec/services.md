@@ -193,7 +193,8 @@ TCP callbacks only buffer bytes. Disconnect, peer FIN, or link loss discards
 partial input and queued output; half-close is not supported. The next client
 starts a fresh session. Fixed 4 KiB RX and 8 KiB TX buffers bound storage. RX uses
 TCP flow control. A direct TCP write that exceeds available space fails as a
-unit. Console log delivery follows the [byte-stream readiness contract](io.md#io-015).
+unit. Its reply budget is 4 KiB; console output follows the
+[byte-stream contract](io.md#io-015).
 Disconnected output is not retained. The protocol is plain TCP, without Telnet
 negotiation, authentication, or encryption, and relies on local terminal echo.
 Omitting the `tcp` feature removes the console without disabling networking, UART, or USB.
@@ -210,8 +211,8 @@ Prefer application ownership and borrowed callback contexts over singleton
 objects. HAL/middleware APIs without user context may use a minimal callback
 routing pointer, with teardown quiescing hardware before detaching it. lwIP's
 global stack constraint does not justify a generic singleton guard.
-The console processes at most one completed line per invocation and at most 256
-input bytes per port. It consumes borrowed spans without shifting remaining bytes. Bytes
+The console processes at most one completed line per invocation and at most 512
+input bytes per port, so a full-length command line is taken in one call. It consumes borrowed spans without shifting remaining bytes. Bytes
 after a newline remain for subsequent commands, partial lines persist between
 invocations, and CRLF may cross chunk boundaries. No additional TCP command
 queue is required.
@@ -221,8 +222,11 @@ queue is required.
 returns the next complete line (`std::optional<console::InputLine>`) with the
 session of the stream it came from and that stream's current connection; the
 console module enters that session before logging the `> line` record and
-keeps it through dispatch and the command. Output is not yet routed by session
-(docs/design/sessions.md, phase 2).
+keeps it through dispatch and the command, so the echo and the command's
+replies go to that stream alone ([IO-015-16](io.md#io-015-16)). It takes a
+line only while the stream has room for a whole reply (IO-015-17), and
+`replied()` (optional for other console modules) ends the reply's budget once
+the command returns.
 
 <a name="bootloader-ota-and-reliability-services"></a>
 <a name="svc-004"></a>

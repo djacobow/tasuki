@@ -16,6 +16,9 @@ namespace testing_streams {
     stream::Ring<64> input;
     std::string output;
     std::size_t capacity = 4096;  // output bytes accepted before writes fail
+    // The most one write takes, as providers' writable() never exceeds
+    // their largest frame.
+    std::size_t max_write = static_cast<std::size_t>(-1);
     std::uint32_t connection = 1;
     bool echo = true;
     stream::Delivery delivery{};
@@ -51,7 +54,7 @@ namespace testing_streams {
       }
       if (self.connection == 0 ||
           (connection && connection != self.connection) ||
-          self.output.size() + size > self.capacity) {
+          self.output.size() + size > self.capacity || size > self.max_write) {
         ++self.counters.tx_dropped;
         return false;
       }
@@ -68,7 +71,8 @@ namespace testing_streams {
           [](void* o, std::size_t, std::size_t n) { Self(o).input.consume(n); },
           Write,
           [](void* o, std::size_t) {
-            return Self(o).capacity - Self(o).output.size();
+            const auto room = Self(o).capacity - Self(o).output.size();
+            return room < Self(o).max_write ? room : Self(o).max_write;
           },
           [](void* o, std::size_t) { return Self(o).connection; },
           [](void* o, std::size_t) {

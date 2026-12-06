@@ -28,8 +28,8 @@ def test_display(hil_config, request):
     before = counters()
 
     def update(stream, command):
-        # Logs are broadcast: synchronize on this command's echo before its
-        # completion, so an old completion from the other console cannot pass.
+        # Replies go to the stream that gave the command: synchronize on its
+        # echo, so an earlier completion on this stream cannot pass.
         board.query(stream, command, re.escape('> ' + command))
         match = stream.watch_for(r'SSD1306 update complete|status busy|SSD1306: .*', timeout=5)
         assert match[0] == 'SSD1306 update complete'

@@ -68,31 +68,35 @@ def test_tcp_bridge_loops_through_usb(bridged):
     board.query(board.uart, 'health fault', 'No retained failure')
 
 
-def test_console_on_uart_and_tcp_at_once(bridged):
+def receive_until(sock, text, timeout):
+    data = b''
+    deadline = time.monotonic() + timeout
+    while text not in data and time.monotonic() < deadline:
+        sock.settimeout(max(0.05, min(1, deadline - time.monotonic())))
+        try:
+            data += sock.recv(4096)
+        except socket.timeout:
+            pass
+    return data
+
+
+def test_console_sessions_on_uart_and_tcp(bridged):
+    """Each console stream is its own session (docs/spec/services.md,
+    SVC-003-04): a command's echo and reply go to the stream it came from,
+    and only there."""
     board = bridged
     with socket.create_connection((board.ip, 1000), timeout=5) as sock:
         time.sleep(0.2)
+        board.uart.drain()
         sock.sendall(b'board version\r\n')
-        reply = b''
-        deadline = time.monotonic() + 5
-        while b'Application' not in reply and time.monotonic() < deadline:
-            sock.settimeout(1)
-            try:
-                reply += sock.recv(4096)
-            except socket.timeout:
-                pass
-        assert b'Application' in reply, reply
-        # The same console: the TCP command is logged on the UART too, and a
-        # UART command answers on TCP.
-        board.uart.watch_for(re.escape('> board version'), timeout=5)
+        reply = receive_until(sock, b'Application', 5)
+        assert b'> board version' in reply and b'Application' in reply, reply
+        # A UART command answers on the UART alone.
         board.query(board.uart, 'board button', 'BTN1: low')
-        sock.settimeout(2)
-        more = b''
-        deadline = time.monotonic() + 3
-        while b'BTN1: low' not in more and time.monotonic() < deadline:
-            try:
-                more += sock.recv(4096)
-            except socket.timeout:
-                pass
-        assert b'BTN1: low' in more, more
+        more = receive_until(sock, b'BTN1', 1)
+        assert b'BTN1' not in more and b'> board button' not in more, more
+        # The UART saw neither the TCP command nor its reply.
+        time.sleep(0.5)
+        seen = '\n'.join(str(line) for line in board.uart.drain())
+        assert '> board version' not in seen and 'Application' not in seen, seen
     board.query(board.uart, 'board stats', r'console port1: rx \d+ tx \d+ bytes')

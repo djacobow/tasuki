@@ -45,7 +45,7 @@ namespace tasuki::console {
   // is a terminal (Stream::echo), its own echo of the line being typed, kept
   // below other output. A stream whose connection changes (a TCP or USB
   // connection, a link reset) starts with an empty line. Input is polled
-  // round robin, at most one complete line per call, and at most 256 bytes
+  // round robin, at most one complete line per call, and at most 512 bytes
   // per port per call. Task context only.
   template <typename Platform, std::size_t N>
   class StreamSet {
@@ -407,11 +407,11 @@ namespace tasuki::console {
     }
 
     // Whether the stream's output has room for a whole reply, so the
-    // session may take its next line.
+    // session may take its next line. The budget alone: a provider's
+    // writable() never exceeds its largest write, which the budget may
+    // equal, and each line's write checks its own erase and marker.
     static bool CanReply(const StreamState& state) {
-      return state.stream.room_for(Erase(state) +
-                                   Marker(state.lost_bytes).view().size() +
-                                   state.stream.reply_budget());
+      return state.stream.room_for(state.stream.reply_budget());
     }
 
     static bool Poll(StreamState& state, Line& line) {
@@ -444,7 +444,9 @@ namespace tasuki::console {
         }
         Notices(state);  // before the line that follows
       }
-      std::size_t budget = 256;
+      // Room for a whole command line (256 bytes) and its line end in one
+      // call, so a 1 Mbaud UART's line is taken as fast as it arrives.
+      std::size_t budget = 512;
       while (budget) {
         const auto bytes = state.stream.peek();
         if (bytes.empty()) {

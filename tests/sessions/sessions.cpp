@@ -194,15 +194,19 @@ namespace {
   // Two quiet streams (no device echo, so their output is only lines), a
   // small reply budget on each.
   struct QuietStream : FakeStream {
-    QuietStream() {
-      echo = false;
+    explicit QuietStream(bool echoes = false) {
+      echo = echoes;
       delivery.reply_budget = 200;
     }
   };
 
   struct Bench {
+    // echo: whether stream a echoes typed input, as a terminal's port does.
+    explicit Bench(bool echo = false) : echo_a(echo) {}
+
+    bool echo_a;
     test::Fake platform;
-    QuietStream a, b;
+    QuietStream a{echo_a}, b;
     tasuki::console::Console<test::Event, test::Fake, 2> console{
         platform, {a.stream(), b.stream()}};
     Probe probe;
@@ -468,6 +472,18 @@ TEST_CASE("a session's listing ends when its connection does") {
                CHECK(Count(a, "count 0") == 1);
                CHECK(Count(a, "count 11") == 1);
              }});
+}
+
+TEST_CASE("a line typed in pieces runs when the budget is a whole write") {
+  // The STM32 UART's budget equals its largest write (768 bytes); a line
+  // echoed as it arrives must still be taken (a bench regression).
+  Bench bench(true);
+  bench.a.max_write = 200;  // the budget
+  bench.Run({{},
+             [&] { bench.a.type("probe s"); },
+             [&] { bench.a.type("ay\n"); },
+             {},
+             [&] { CHECK(bench.probe.said == 1); }});
 }
 
 TEST_CASE("a session recovers from input overrun at the next whole line") {

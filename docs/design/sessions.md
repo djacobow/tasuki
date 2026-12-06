@@ -534,6 +534,33 @@ board before the next starts.
    in the modules from the inventory; `board stats` and the other multiline
    reports as jobs. Audit the HIL suites for commands sent on one port whose
    reply is read on another, and change them.
+
+   Built, with these differences from the plan:
+
+   - **Listings instead of per-report cursors.** `core::Listing` runs a report
+     as a job by calling it again each step and skipping the lines earlier
+     steps delivered (CORE-014-07). Help, `board stats`, `health fault`,
+     `io tree/stats/signals`, `otp status`, `machine_check status` and
+     `net status` became listings with no cursor of their own; each session
+     has one listing and the scheduler one. Jobs learn whether a line fit from
+     each log call's status (`full`), not from a byte count in `JobTurn`.
+   - **Delayed results wait instead of being retained.** A request reports
+     only once `ReplyTo::ready(lines)` says the requester's stream has room
+     (`Session::kLineBound` per line), so nothing needs storing: `board timer`
+     reschedules its report task, storage, SD updates and io scan/reset step
+     only when their lines fit, and the loopbacks and SSD1306 hold their
+     result. io scan's map goes out a line per step. The SD probe example's
+     lines come from the card session's callbacks and go best effort.
+   - **Budgets set by providers.** Half the transmit buffer, at most 768 bytes
+     (512 on the H503; 4096 on TCP), computed by each provider rather than a
+     node property.
+   - **One-output option deferred.** Sessions cost 384 bytes of RAM on the G0
+     HIL image (data+bss 19,664 to 20,048) and 512 on the H503 (23,760 to
+     24,272), about 300 of it per-session state a one-output build would
+     remove. Neither board needs that, so the option is left for a board
+     that does; [Small boards](#small-boards-one-output) still describes it.
+   - **Only the standard formatter** exists so far; the session formatter
+     comes with phase 4.
 3. **Simplify logging.** Remove the ready check, `hold`, the pressed threshold
    and the scheduler special case; diagnostic lines are drop-and-mark on every
    port.

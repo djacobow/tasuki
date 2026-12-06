@@ -638,25 +638,37 @@ and commands are unchanged.
 consumers (the console, bridges, serial devices) never know which kind of
 port they have.
 
+<a name="io-015-15" href="#io-015-15">IO-015-15</a> A stream carries only what its one consumer writes. Commands, their
+replies and the diagnostic log travel only on streams the console consumes
+(IO-015-08); a stream given to a bridge or another protocol's node never
+carries log output, and its bytes are never read as commands. Services that
+own their transport outside the stream layer, such as OTA and file transfer
+over TCP (IO-015-07), are separate from the console in the same way.
+
 <a name="io-015-02" href="#io-015-02">IO-015-02</a> **`io::stream::Stream`** (`lib/io/stream.hpp`), a handle used in task context:
 `peek()` (the oldest unread bytes, contiguous) and `consume(n)`;
 `write(pieces)`, all-or-nothing (a log line is never split), false when it
-does not fit; `writable()`, the most one write takes now, and `room_for(n)`;
+does not fit, and `write(pieces, connection)`, which writes only while that
+connection is still current, checked by the provider as it commits the bytes
+(USB checks its reset flag under the guard that commits the frame), so output
+meant for one connection never reaches the next; `writable()`, the most one
+write takes now, and `room_for(n)`;
 `connection()`, 0 while nothing is connected and a new value on every connection
 or reset, when buffers are flushed; `counters()` (bytes each way, dropped input
 bytes, dropped writes, line errors); `echo()`, whether the far end is a
-terminal that expects device echo; and the node's delivery policy, `lossy()`
-and `overflow()` (IO-015-03).
+terminal that expects device echo; the node's delivery policy, `lossy()`
+and `overflow()` (IO-015-03); and `reply_budget()` (IO-015-17).
 
-<a name="io-015-03" href="#io-015-03">IO-015-03</a> Log lines wait for room, until the log queue is nearly full. The console
+<a name="io-015-03" href="#io-015-03">IO-015-03</a> Diagnostic log lines (output outside any session, IO-015-16) wait for
+room, until the log queue is nearly full. The console
 delivers a log record only when every connected port has room for the whole
 line (plus the erase of a shown input line and any pending drop marker), so a
 burst waits in the logger's queue instead of being dropped at a port. Once the
 queue has less than an eighth of its records free (at least one), so that new
 records are about to be dropped, each port's `overflow` policy
 (`io::stream::Overflow`) decides whether it still holds the oldest record back.
-Jobs (listings such as `help`) stop a quarter short of full, so they alone
-never cause a spill:
+Jobs outside a session stop a quarter short of full, so they alone never
+cause a spill:
 
 | ID | `overflow` | While the log queue is nearly full, a line the port has no room for |
 | --- | --- | --- |
@@ -696,9 +708,10 @@ selected.
 
 <a name="io-015-08" href="#io-015-08">IO-015-08</a> **The console** (`tasuki::console::Console<Event, Platform, N>`,
 `lib/console/console.hpp`) works over any subset of ports: one command
-source and log subscriber; every log line to every connected port; per port
-its own line collection, echo (where `echo()`), and a fresh line at each new
-session; input polled round robin, one line per tick. The description's
+source and log subscriber; diagnostic log lines to every connected port; per
+port a console session (IO-015-16), its own line collection, echo (where
+`echo()`), and a fresh line at each new connection; input polled round robin,
+one line per tick. The description's
 `console` node (`tasuki/console`, `port0` to `port3`, all optional) has no
 driver but `handles: true`, so the checker reserves its ports and the
 generator adds `std::array<io::stream::Stream, N> console_ports` (the connected
@@ -707,6 +720,44 @@ io.console_ports}`. The STM32 console's `console` takes `vcp` (each board
 file's ST-LINK UART, named by role whatever its instance), `usb` and
 `tcp1000` (the application's TCP port), each present with its feature. `stm32::UartConsole<Event>` remains
 a standalone UART console for programs without a description.
+
+<a name="io-015-16" href="#io-015-16">IO-015-16</a> **Console sessions.** Each console port has a session
+(`core::Session`, [PROJECT.md CORE-005-03](../../PROJECT.md#core-005-03)), and a
+line typed on that port runs in it: its echo (`> command`), the command, any
+job the command starts, and work that reports back through the session's
+handle ([CORE-024](../../PROJECT.md#core-024)). What runs in a session is
+written to that port alone, now, whole and on the connection the line came
+from (IO-015-02): other ports do not see it, and a line for a connection that
+has ended is discarded and counted ("replies discarded" in `board stats`). A
+job's line that does not fit is refused, and the job waits until it does; any
+other session line that does not fit is dropped and marked like a
+diagnostic line under `mark` (IO-015-13).
+
+<a name="io-015-17" href="#io-015-17">IO-015-17</a> **Reply budget.** Each port has a reply budget, `reply_budget()`:
+half its transmit buffer, at most one write (768 bytes on the STM32 UART and
+USB providers, 512 on the H503, whose buffers are 1 KiB; 4096 on TCP). A
+session takes its next line only while its port has room for a whole budget,
+so a command that is accepted gets its reply; until then the line stays
+unread in the stream (USB and TCP then pause the sender). A command's
+synchronous output (its echo included) may write at most the budget; the rest
+is dropped, marked and counted ("replies over budget" in `board stats`).
+Longer output is a job: reports such as `help` and `board stats` are listings
+([CORE-014-07](../../PROJECT.md#core-014-07)).
+
+<a name="io-015-18" href="#io-015-18">IO-015-18</a> **Input overrun.** When a port's dropped-input count grows (a sender
+without flow control outran its input buffer), the console discards what the
+stream holds and the rest of the line being received, resumes at the next
+whole line, and writes `<< input overrun: N bytes discarded >>` to that port
+once (N counting the dropped and discarded bytes). Commands already accepted
+keep their replies.
+
+<a name="io-015-19" href="#io-015-19">IO-015-19</a> **Formatters.** Each console port turns records into lines with its
+formatter (`core::LogFormatter`, `lib/core/logging/log_format.hpp`), whose
+`size()` is exactly the length `format()` produces. `core::kLogFormat`, every
+port's formatter, writes the standard log line (timestamp, severity,
+context, message and, for `W_`, `E_` and `F_`, the source location) for
+session and diagnostic lines alike; `locations(false)` selects
+`core::kLogFormatWithoutLocations`.
 
 <a name="io-015-09" href="#io-015-09">IO-015-09</a> **`io::StreamBridge`** (`tasuki/stream-bridge`, `lib/io/stream_bridge.hpp`)
 copies bytes both ways between ports `a` and `b`, in atomic writes of up to

@@ -51,7 +51,8 @@ namespace tasuki::core {
   // scheduler then gives the active jobs, together, one place in the
   // background rotation (see PROJECT.md "Dispatch ordering"), round robin
   // among them. A step must bound its own work; it runs with interrupts
-  // enabled, cannot yield and sees log_room() for its turn.
+  // enabled, cannot yield and sees log_room() for its turn (outside a
+  // session; in one, each log call's status says whether its line fit).
   //
   // The job, its context and its state belong to whoever starts it (usually
   // a module member); nothing is allocated. It must outlive its activity:

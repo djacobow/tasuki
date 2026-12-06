@@ -40,10 +40,12 @@ Enter `console greet "Ada Lovelace"`. The log should contain
 
 In `main()`, the terminal supplies a **command source** to the Application
 and a **subscriber** to the logger. The source dispatches each complete
-line to the named module and handler. The handler's `I_(...)` queues a log
-record; the subscriber sends it to the terminal when the scheduler has time.
-This app uses stdin and stdout. The board console uses the same line handler
-over a serial port.
+line to the named module and handler. The handler's `I_(...)` is its reply:
+it goes straight back to the terminal the command came from. Log lines from
+anywhere else (a task, an interrupt) are queued, and the subscriber sends them
+to every terminal when the scheduler has time
+([where a log call goes](../../PROJECT.md#core-024-18)). This app uses stdin
+and stdout. The board console uses the same line handler over a serial port.
 
 See the [command guide](../guides/core-api.md#commands) for argument types,
 bounds, and choices. To try the console on hardware, [build Blinky](03-hardware-console.md).

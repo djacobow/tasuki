@@ -134,7 +134,21 @@ session's connection has changed. A console command line's echo, dispatch and
 command run in the line's session; jobs keep their starter's
 ([CORE-014-06](#core-014-06)). `auto in = scheduler().enter(reply)` runs the rest
 of a scope in `reply`'s session and restores the previous one; it is ignored
-from an interrupt. Output is not yet routed by session (docs/design/sessions.md).
+from an interrupt. Log calls are routed by session ([CORE-024-18](#core-024-18)).
+
+<a name="core-005-04" href="#core-005-04">CORE-005-04</a> Work a command sets off that reports back later (a timer, a state
+machine, a storage request) keeps a `core::ReplyRequest`
+(`core/schedule/session.hpp`): the requester's handle, captured when the request
+is accepted, and its state, `idle`, `armed` (`arm()`), `reporting` (`fired()`,
+callable from an interrupt) and `idle` again (`done()`). A request that is
+not idle answers a later command with `busy`, except a re-arm from the same
+connection (`same()`), so a later command never takes over an earlier
+caller's reply. The report runs in task context once `ready(lines)`: the
+requester's stream has room for that many lines (`core::Session::kLineBound`
+bytes each), or there is no one left to tell (empty or expired); it then
+enters the handle and logs. `board timer` captures its requester when arming,
+and its timer interrupt only moves the request on; "Timer fired" goes out from
+a task.
 
 <a name="cooperative-task-yielding"></a>
 <a name="core-006"></a>
@@ -441,16 +455,32 @@ dispatcher); nothing is allocated, and it must outlive its activity.
 - <a name="core-014-03" href="#core-014-03">CORE-014-03</a> The active jobs together take one place in the background rotation, round
   robin among them, and never run in nested `yield()`. A step runs with its
   job's module and name as logging context.
-- <a name="core-014-04" href="#core-014-04">CORE-014-04</a> Each step receives `JobTurn::log_room()`, how many records it can log without
-  the queue dropping any, less a quarter of the queue kept free for other
-  logging, such as a command's reply while a listing prints (unlimited without
-  a buffering logger). It returns
-  `done`, `more`, or `log_full`: more to do once the queue has room, with no turn
-  until then. A step that reports `more` keeps the scheduler from idling.
+- <a name="core-014-04" href="#core-014-04">CORE-014-04</a> Each step receives `JobTurn::log_room()`: outside a session, how many
+  records it can log without the queue dropping any, less a quarter of the
+  queue kept free for other logging (unlimited without a buffering logger),
+  and its log calls return `full` once that room is gone; in a session,
+  unlimited ([CORE-014-06](#core-014-06)). It returns
+  `done`, `more`, or `log_full`: more to do once its output has room, with no
+  turn until then. A step that reports `more` keeps the scheduler from idling.
 - <a name="core-014-05" href="#core-014-05">CORE-014-05</a> Cancelling and restarting a job during its own step restarts it; that step's
   result no longer applies. Stop and initialization failure discard every job.
 - <a name="core-014-06" href="#core-014-06">CORE-014-06</a> `start(job)` records the starter's session
-  ([CORE-005-03](#core-005-03)), and every step runs in it.
+  ([CORE-005-03](#core-005-03)), and every step runs in it. In a session, a
+  step's line that does not fit its stream is refused (`full`) instead of
+  dropped, and a step that then returns `log_full` runs again once that line
+  fits ([IO-015-16](docs/spec/io.md#io-015-16)). A job whose session's
+  connection changes ends without another step.
+- <a name="core-014-07" href="#core-014-07">CORE-014-07</a> A listing (`core::Listing`) runs a report as a job:
+  `return scheduler().list<&Module::Report>(*this);` from a command, where
+  `Report` is `void ()` or `void (std::uint32_t argument)` and logs every line.
+  Each step calls it again; lines delivered by earlier steps are skipped, and
+  the step ends at the first line that does not fit, so a report written as
+  plain log calls goes out whole however little room its output has. A line
+  whose content changed between steps (a live counter) goes out as it was when
+  its turn came. Each session has one listing and the scheduler one for work
+  outside a session; `list()` returns `busy` while that one is active.
+  `help`, `board stats`, `health fault`, `io tree`, `io stats`, `io signals`,
+  `otp status`, `machine_check status` and `net status` are listings.
 
 <a name="task-timing-statistics"></a>
 <a name="core-015"></a>
@@ -789,6 +819,17 @@ sleep entry. Initialization failure and shutdown flush remaining records.
   regardless of readiness
 - <a name="core-024-17" href="#core-024-17">CORE-024-17</a> messages exceeding the per-record storage size are truncated, preserving the
   beginning of the message, and increment a truncated-message counter
+- <a name="core-024-18" href="#core-024-18">CORE-024-18</a> Where a log call goes follows where it runs, never its severity. In a
+  console session ([CORE-005-03](#core-005-03)) `D_` to `F_` go to that
+  session's stream alone, written at the call
+  ([IO-015-16](docs/spec/io.md#io-015-16)); `D_` only when the session's level
+  is `debug`. Outside a session, and always from an interrupt, they go to the
+  diagnostic log, buffered and delivered to every subscriber as above. `GI_`,
+  `GW_` and `GE_` (`log_global()`) always go to the diagnostic log, for what
+  every operator should see; there is no `GF_`. A session line's message is
+  truncated at 127 bytes, like a record's. `log()` returns `full` for a
+  session line that did not fit and `disconnected` for one whose connection
+  had ended.
 
 <a name="command-system"></a>
 <a name="core-025"></a>
@@ -995,10 +1036,11 @@ case is preserved. `help` prints the complete tree, while `<module>` and
 `<module> help` print that module's commands. Extra arguments to these help forms
 are errors. Help includes short command descriptions.
 
-<a name="core-028-06" href="#core-028-06">CORE-028-06</a> A help listing is a [job](#core-014): the command logs its first line (for `help`)
-and returns `ok`, and the listing follows in spare time, as many lines per turn
-as the log queue has room for, so it never overflows the queue. One listing runs
-at a time; another help command meanwhile returns `busy`. Stopping the scheduler
+<a name="core-028-06" href="#core-028-06">CORE-028-06</a> A help listing is a [listing](#core-014-07): the command returns `ok`
+and the listing (for `help`, starting "help - list all commands") follows in
+spare time, a line at a time as its output has room. Each console session has
+its own, so a stalled session does not hold up another's `help`; a second
+listing in the same session meanwhile returns `busy`. Stopping the scheduler
 discards an unfinished listing.
 
 <a name="core-028-07" href="#core-028-07">CORE-028-07</a> Help and errors use existing buffered logging under `core.command`. Handler logs

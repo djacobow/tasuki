@@ -55,7 +55,7 @@ def hil_config(request):
         if options.get(key) != value:
             pytest.fail(f'HIL build requires {key}={value}')
     if not build_config.load(build).get('logging', True):
-        # Every check reads command replies, which are log records.
+        # Every check reads command replies, which are log calls.
         pytest.fail('HIL build requires logging; configure without --no-logging')
     if build_config.small(config) and build_config.console_transport(config) == 'uart':
         if 'uart' not in build_config.features(build):

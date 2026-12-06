@@ -109,8 +109,23 @@ I/O library (MISRA C++:2023 rules 21.10.1 and 30.0.1); no image links a
 printf. Floating-point values are not supported; scale them to integers.
 
 With logging enabled, these macros call `this->scheduler().log(...)` and return
-its `Status`. They preserve format checking, evaluate arguments once, and use
-buffered, line-oriented logging. `F_` only selects severity; it does not halt execution.
+its `Status`. They preserve format checking and evaluate arguments once. `F_`
+only selects severity; it does not halt execution.
+
+Where a line goes depends on where your code runs, not on its severity. In a
+command (and anything the command starts), `I_` and friends reply to the
+console port that typed it, and nobody else sees them. Everywhere else (tasks,
+events, interrupts) they go to the buffered diagnostic log that every port
+shows. When something matters to every operator, even inside a command, say
+so with `GI_`, `GW_` or `GE_`:
+
+```cpp
+E_("unmount the volume first");          // the caller's problem
+GE_("SD card removed during a write");   // everyone's
+```
+
+The [routing rules](../../PROJECT.md#core-024-18) and
+[console sessions](../spec/io.md#io-015-16) have the details.
 Outside module member functions, use `TASUKI_LOG(scheduler, Level::info, ...)`
 for the same compile-time elision, or call `scheduler.log(...)` directly.
 
@@ -461,31 +476,28 @@ in spare time at least 10 ms after the preceding start. See
 [task timing statistics](../../PROJECT.md#core-015) for fairness
 and for observing a task waiting for its first turn.
 
-For a long listing, or other work you start from a command and finish in
-pieces, use a job instead of a task: it needs no task slot, and each step sees
-how much room the log queue has.
+A command's reply has to fit its port's reply budget (half a kilobyte or so
+on a small board). For anything longer, write the report as ordinary log
+calls and list it: Tasuki runs it as a job and sends it a line at a time as
+the port has room.
 
 ```cpp
-struct Lister : core::Module<Lister, Event> {
-  static constexpr std::size_t kRows = 200;
-  core::Job job = core::Job::bind<&Lister::Step>(*this, "lister", "list");
-  std::size_t next = 0;
+core::Status List(core::CommandArguments) {
+  return scheduler().list<&Lister::Rows>(*this);  // busy while one is going
+}
 
-  core::Status List(core::CommandArguments) {
-    next = 0;
-    return scheduler().start(job);  // busy while a listing is printing
+void Rows() {
+  for (std::size_t row = 0; row < 200; ++row) {
+    I_("row {}", row);
   }
-
-  core::JobStep Step(const core::JobTurn& turn) {
-    for (auto room = turn.log_room(); room && next < kRows; --room) {
-      I_("row {}", next++);
-    }
-    return next == kRows ? core::JobStep::done : core::JobStep::log_full;
-  }
-};
+}
 ```
 
-The built-in `help` works this way. See [jobs](../../PROJECT.md#core-014).
+The built-in `help`, `board stats` and `io signals` work this way. For other
+work you start from a command and finish in pieces, use a job: it needs no
+task slot, and a step's `I_` returns `Status::full` when its line didn't fit,
+so the step can stop there and return `JobStep::log_full` to try again once
+there's room. See [listings and jobs](../../PROJECT.md#core-014).
 
 ## Cooperative task yielding
 
