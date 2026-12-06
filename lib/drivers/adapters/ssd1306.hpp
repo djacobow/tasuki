@@ -127,21 +127,26 @@ namespace tasuki::drivers {
       return Submit(panel_.refresh());
     }
 
+    // A command's result goes to whoever gave it, once their stream has
+    // room; the automatic display (show()) reports nothing.
     void Tick() {
       panel_.tick();
-      if (pending_ && panel_.result()) {
+      if (pending_ && panel_.result() && (quiet_ || request_.ready())) {
         pending_ = false;
         bus_.release();
-        if (*panel_.result() == tasuki::hal::Status::ok) {
-          if (!quiet_) {
-            I_("SSD1306 update complete");
-          }
-        } else {
+        const bool ok = *panel_.result() == tasuki::hal::Status::ok;
+        if (!ok) {
           live_ = false;
-          if (!quiet_) {
+        }
+        if (!quiet_) {
+          auto in = this->scheduler().enter(request_.reply());
+          if (ok) {
+            I_("SSD1306 update complete");
+          } else {
             E_("SSD1306: {}", enum_name(*panel_.result()));
           }
         }
+        request_.done();
       }
     }
 
@@ -155,11 +160,15 @@ namespace tasuki::drivers {
         return core::Status::not_running;
       }
       pending_ = true;
+      if (!quiet_) {
+        request_.arm(this->scheduler().reply_to());
+      }
       return core::Status::ok;
     }
 
     Bus& bus_;
     tasuki::drivers::Ssd1306 panel_;
     bool pending_ = false, live_ = true, quiet_ = false;
+    core::ReplyRequest request_;  // who gave the command being shown
   };
 }  // namespace tasuki::drivers

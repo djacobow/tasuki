@@ -136,6 +136,7 @@ namespace tasuki::update {
       }
       if (result == core::Status::ok) {
         network_since_file_ = false;
+        file_request_.arm(this->scheduler().reply_to());
         I_("OTA SD validating: {}", file_.path());
       }
       return result;
@@ -143,7 +144,13 @@ namespace tasuki::update {
 
     core::Status Install() {
       auto result = ScheduleFile();
-      return result == core::Status::ok ? file_.install() : result;
+      if (result == core::Status::ok) {
+        result = file_.install();
+      }
+      if (result == core::Status::ok) {
+        file_request_.arm(this->scheduler().reply_to());
+      }
+      return result;
     }
 
     void FileReport() {
@@ -151,11 +158,21 @@ namespace tasuki::update {
          file_.progress(), file_.total(), file_.path());
     }
 
+    // The SD worker reports to whoever prepared or installed it: progress
+    // best effort, and a step runs only once its stream has room for the
+    // two lines it may log, so a phase's result is never lost to a full
+    // output.
     void FilePoll() {
       if constexpr (Files) {
         if (!file_.busy()) {
           return;
         }
+        if (!file_request_.ready(2)) {
+          (void)this->template schedule<&Module::FilePoll>(
+              std::chrono::milliseconds{1});
+          return;
+        }
+        auto in = this->scheduler().enter(file_request_.reply());
         const auto previous = file_.state();
         file_.tick();
         if (file_.state() != previous &&
@@ -193,6 +210,7 @@ namespace tasuki::update {
     [[no_unique_address]] std::conditional_t<Files, FileUpdate, NoFile> file_;
     std::uint32_t report_ticks_ = 0;
     bool network_since_file_ = false;
+    core::ReplyRequest file_request_;  // who prepared or installed the file
     void* context_ = nullptr;
     void (*poll_)(void*) = nullptr;
     void* setup_context_ = nullptr;

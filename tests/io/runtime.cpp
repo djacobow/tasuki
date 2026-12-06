@@ -191,7 +191,7 @@ TEST_CASE("io scan maps every I2C bus, or one by path") {
   REQUIRE(runtime.Scan(std::nullopt) == core::Status::busy);
   CHECK(first.leased);
   CHECK(second.leased);
-  Ticks(runtime, 230);
+  Ticks(runtime, 260);         // 112 probes and 10 map lines per bus
   while (logger.dispatch()) {  // drain the fixed record buffer
   }
   CHECK_FALSE(first.leased);
@@ -202,7 +202,7 @@ TEST_CASE("io scan maps every I2C bus, or one by path") {
   // One bus by node path; the other is never leased or probed.
   REQUIRE(runtime.Scan(std::string_view{"i2c4"}) == core::Status::ok);
   CHECK_FALSE(first.leased);
-  Ticks(runtime, 120);
+  Ticks(runtime, 135);
   while (logger.dispatch()) {
   }
   CHECK(first.probes == 112);
@@ -270,7 +270,7 @@ TEST_CASE("io scan rolls back leases when a later bus is busy") {
   second.leased = false;
   first.fail_at = 9;  // an error aborts that bus and moves on
   REQUIRE(runtime.Scan(std::nullopt) == core::Status::ok);
-  Ticks(runtime, 120);
+  Ticks(runtime, 135);  // 112 probes and the map on I2C4
   CHECK(first.probes == 2);
   CHECK(second.probes == 112);
   CHECK_FALSE(first.leased);
@@ -286,7 +286,7 @@ TEST_CASE("io scan retries a probe while another client's transfer is busy") {
       core::make_scheduler<test::Event>(platform, core::ModuleList{&runtime});
   REQUIRE(scheduler.init() == core::Status::ok);
   REQUIRE(runtime.Scan(std::string_view{"i2c4"}) == core::Status::ok);
-  Ticks(runtime, 130);
+  Ticks(runtime, 145);
   CHECK(second.probes == 112);  // no address skipped, scan not aborted
   CHECK(second.addresses.front() == 8);
   CHECK_FALSE(second.leased);

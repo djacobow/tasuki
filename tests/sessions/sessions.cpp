@@ -117,6 +117,54 @@ namespace {
     core::Job job_ = core::Job::bind<&Probe::Step>(*this, "probe", "step");
   };
 
+  // `board timer`'s pattern (platform/stm32/boards/board.hpp) on the host:
+  // the requester captured when armed, "Timer fired" reported from a task
+  // once its stream has room.
+  struct Alarm : core::Module<Alarm, test::Event> {
+    static constexpr const char* name() { return "alarm"; }
+
+    static constexpr auto commands() {
+      return std::array{TASUKI_COMMAND(Alarm, Soon, "soon", "Fire in 3 ms"),
+                        TASUKI_COMMAND(Alarm, Late, "late", "Fire in 40 ms")};
+    }
+
+    static constexpr auto tasks() {
+      return std::array{TASUKI_TASK(Alarm, Report)};
+    }
+
+    core::Status Soon(core::CommandArguments) { return Arm(3ms); }
+
+    core::Status Late(core::CommandArguments) { return Arm(40ms); }
+
+    core::Status Arm(std::chrono::microseconds delay) {
+      const auto reply = this->scheduler().reply_to();
+      if (request.reporting() || (request.armed() && !request.same(reply))) {
+        return core::Status::busy;
+      }
+      request.arm(reply);
+      return this->template timer<&Alarm::Fired>(delay);
+    }
+
+    void Fired() {  // interrupt context
+      request.fired();
+      (void)this->scheduler().template schedule<&Alarm::Report>(*this, 0us);
+    }
+
+    void Report() {
+      if (!request.ready()) {
+        (void)this->scheduler().template schedule<&Alarm::Report>(*this, 1ms);
+        return;
+      }
+      {
+        auto in = this->scheduler().enter(request.reply());
+        I_("Timer fired");
+      }
+      request.done();
+    }
+
+    core::ReplyRequest request;
+  };
+
   // Runs one action every 2 ms, then stops the scheduler: room for the
   // console to poll typed lines (every millisecond), run their commands and
   // step jobs in between. An empty action just waits.
@@ -158,16 +206,17 @@ namespace {
     tasuki::console::Console<test::Event, test::Fake, 2> console{
         platform, {a.stream(), b.stream()}};
     Probe probe;
+    Alarm alarm;
     Script script;
     decltype(core::make_logger(
         platform, core::SubscriberList{console.subscriber()})) logger{
         platform, core::SubscriberList{console.subscriber()}};
     decltype(core::make_application<test::Event>(
-        platform, core::ModuleList{&console, &probe, &script}, logger,
+        platform, core::ModuleList{&console, &probe, &alarm, &script}, logger,
         core::CommandSourceList{console.command_source()})) app =
         core::make_application<test::Event>(
-            platform, core::ModuleList{&console, &probe, &script}, logger,
-            core::CommandSourceList{console.command_source()});
+            platform, core::ModuleList{&console, &probe, &alarm, &script},
+            logger, core::CommandSourceList{console.command_source()});
 
     core::ReplyTo SessionOf(std::size_t index, const FakeStream& stream) {
       return {&console.session(index), stream.connection};
@@ -466,6 +515,86 @@ TEST_CASE("nothing reaches a connection that began after the request") {
                CHECK(Count(a, "second half") == 0);
                CHECK(Count(Messages(bench.b.output), "second half") == 0);
              }});
+}
+
+TEST_CASE("a timer's reply goes to whoever armed it, from a task") {
+  Bench bench;
+  bench.a.type("alarm soon\n");
+  bench.Run({{},
+             [&] { bench.b.type("probe say\n"); },
+             {},
+             {},
+             [&] {
+               CHECK(Count(Messages(bench.a.output), "Timer fired") == 1);
+               CHECK(Count(Messages(bench.b.output), "Timer fired") == 0);
+               CHECK(bench.alarm.request.idle());
+             }});
+}
+
+TEST_CASE("a fired timer's reply cannot be taken over before it is out") {
+  Bench bench;
+  auto& scheduler = bench.app.scheduler();
+  bench.a.type("alarm late\n");
+  bench.Run({{},
+             [&] {
+               REQUIRE(bench.alarm.request.armed());
+               // A again, from the same connection, while armed: the due
+               // time moves and one report follows.
+               bench.a.type("alarm late\n");
+             },
+             {},
+             [&] {
+               // Fired, its report task not yet run: B is busy.
+               bench.alarm.Fired();
+               REQUIRE(bench.alarm.request.reporting());
+               auto in = scheduler.enter(bench.SessionOf(1, bench.b));
+               CHECK(bench.alarm.Arm(3ms) == core::Status::busy);
+             },
+             {},
+             {},
+             [&] {
+               CHECK(Count(Messages(bench.a.output), "Timer fired") == 1);
+               CHECK(Count(Messages(bench.b.output), "Timer fired") == 0);
+               (void)scheduler.cancel_timer<&Alarm::Fired>(bench.alarm);
+             }});
+}
+
+TEST_CASE("a timer's reply for a connection that has ended goes nowhere") {
+  Bench bench;
+  bench.a.type("alarm soon\n");
+  bench.Run({{},
+             [&] {
+               bench.a.reconnect();
+               bench.a.output.clear();
+             },
+             {},
+             {},
+             [&] {
+               CHECK(bench.a.output.empty());
+               CHECK(Count(Messages(bench.b.output), "Timer fired") == 0);
+               CHECK(bench.alarm.request.idle());
+             }});
+}
+
+TEST_CASE("a delayed result waits for room and arrives once") {
+  Bench bench;
+  bench.a.type("alarm late\n");
+  std::vector<std::function<void()>> steps{
+      {}, [&] {
+        bench.a.capacity = bench.a.output.size() + 40;  // less than a line
+      }};
+  steps.resize(steps.size() + 25);  // 50 ms: past the 40 ms timer
+  steps.push_back([&] {
+    CHECK(Count(Messages(bench.a.output), "Timer fired") == 0);
+    CHECK(bench.alarm.request.reporting());  // kept, not lost
+    bench.a.capacity = 4096;
+  });
+  steps.resize(steps.size() + 2);
+  steps.push_back([&] {
+    CHECK(Count(Messages(bench.a.output), "Timer fired") == 1);
+    CHECK(bench.alarm.request.idle());
+  });
+  bench.Run(std::move(steps));
 }
 #endif
 

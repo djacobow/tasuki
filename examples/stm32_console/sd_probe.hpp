@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <utility>
 
 #include "application.h"
 #include "io.hpp"
@@ -43,14 +44,22 @@ namespace app {
                          "SPI polls and DMA payload counters (since startup)")};
     }
 
+    // The probe's and reset's lines go to whoever asked (best effort: they
+    // come as the card session works), until its report ends.
     core::Status Probe() {
-      return CardSession().request() == hal::Status::ok ? core::Status::ok
-                                                        : core::Status::busy;
+      if (CardSession().request() != hal::Status::ok) {
+        return core::Status::busy;
+      }
+      reply_ = this->scheduler().reply_to();
+      return core::Status::ok;
     }
 
     core::Status ResetBus() {
-      return CardSession().reset() == hal::Status::ok ? core::Status::ok
-                                                      : core::Status::busy;
+      if (CardSession().reset() != hal::Status::ok) {
+        return core::Status::busy;
+      }
+      reply_ = this->scheduler().reply_to();
+      return core::Status::ok;
     }
 
     core::Status Stats() {
@@ -123,10 +132,12 @@ namespace app {
     }
 
     void ResetReport(hal::Status status) {
+      auto in = this->scheduler().enter(std::exchange(reply_, {}));
       I_("SPI1 reset: {}; SD requires sd probe", enum_name(status));
     }
 
     void Report(bool success) {
+      auto in = this->scheduler().enter(std::exchange(reply_, {}));
       if (success) {
         I_("SD inspection complete: CRC verified, repeated reads match "
            "(read-only)");
@@ -159,6 +170,7 @@ namespace app {
     // (17) and the partition walk.
     Session::Step Next(std::uint32_t command,
                        std::span<const std::uint8_t> data) {
+      auto in = this->scheduler().enter(reply_);
       using Kind = Session::Step::Kind;
       if (command == 9) {
         card_ = CardSession().card();
@@ -282,6 +294,7 @@ namespace app {
     sd::Card card_{};
     std::size_t partition_index_ = 0;
     std::uint32_t lba_ = 0, reads_ = 0;
+    core::ReplyTo reply_{};  // who asked for the probe or reset
   };
 
 

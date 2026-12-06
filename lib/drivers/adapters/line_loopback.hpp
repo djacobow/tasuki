@@ -39,6 +39,7 @@ namespace tasuki::drivers {
         return core::Status::busy;
       }
       pending_ = true;
+      request_.arm(this->scheduler().reply_to());
       return core::Status::ok;
     }
 
@@ -47,11 +48,13 @@ namespace tasuki::drivers {
       return core::Status::ok;
     }
 
+    // The result goes to whoever asked, once their stream has room.
     void Tick() {
-      if (!pending_ || loopback_.busy()) {
+      if (!pending_ || loopback_.busy() || !request_.ready()) {
         return;
       }
       pending_ = false;
+      auto in = this->scheduler().enter(request_.reply());
       if (const auto result = loopback_.result(); result && result->passed) {
         I_("wire loopback: pass");
       } else if (result) {
@@ -59,11 +62,13 @@ namespace tasuki::drivers {
            static_cast<unsigned>(result->step), result->step < 3 ? "a" : "b",
            enum_name(result->expected), enum_name(result->observed));
       }
+      request_.done();
     }
 
    private:
     LineLoopback& loopback_;
     bool pending_ = false;
+    core::ReplyRequest request_;  // who asked for the loopback
   };
 
 

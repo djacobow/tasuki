@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 
 #include "core/logging/log.hpp"
@@ -43,6 +44,11 @@ namespace tasuki::core {
     // as the default logger's records.
     static constexpr std::size_t kMessageSize = 128;
 
+    // Most bytes one line takes with any Tasuki formatter: prefix, message,
+    // source location and line end. ReplyTo::ready() waits for this much
+    // per line.
+    static constexpr std::size_t kLineBound = 256;
+
     Session(void* owner, const Operations* operations)
         : owner_(owner), operations_(operations) {}
 
@@ -83,6 +89,63 @@ namespace tasuki::core {
   inline bool ReplyTo::expired() const {
     return session != nullptr && session->connection() != connection;
   }
+
+  inline bool ReplyTo::ready(std::size_t lines) const {
+    return session == nullptr || expired() ||
+           session->room(connection) >= lines * Session::kLineBound;
+  }
+
+  // Work a command sets off that reports back later (docs/design/
+  // sessions.md, "Reply handles"): the requester's handle and the request's
+  // state, so a later command cannot take over an earlier caller's reply.
+  // idle -> armed (arm(), task context) -> reporting (fired(), from any
+  // context, including the interrupt a timer fires in) -> idle (done()).
+  // Report in task context: wait until ready(), then `auto in =
+  // scheduler().enter(request.reply());` and log the result.
+  class ReplyRequest {
+   public:
+    enum class State : std::uint8_t { idle, armed, reporting };
+
+    State state() const { return state_.load(std::memory_order_acquire); }
+
+    bool idle() const { return state() == State::idle; }
+
+    bool armed() const { return state() == State::armed; }
+
+    bool reporting() const { return state() == State::reporting; }
+
+    const ReplyTo& reply() const { return reply_; }
+
+    // Whether reply is the requester this request already answers.
+    bool same(const ReplyTo& reply) const { return reply == reply_; }
+
+    // Accept a request from reply's requester (empty outside a session).
+    void arm(const ReplyTo& reply) {
+      reply_ = reply;
+      state_.store(State::armed, std::memory_order_release);
+    }
+
+    // The work finished: its report is due.
+    void fired() {
+      auto expected = State::armed;
+      state_.compare_exchange_strong(expected, State::reporting,
+                                     std::memory_order_acq_rel);
+    }
+
+    // The result has been reported (or the request abandoned).
+    void done() {
+      reply_ = {};
+      state_.store(State::idle, std::memory_order_release);
+    }
+
+    // Room for that many result lines on the requester's stream, or no one
+    // left to tell (empty or expired): report now.
+    bool ready(std::size_t lines = 1) const { return reply_.ready(lines); }
+
+   private:
+    std::atomic<State> state_{State::idle};
+    ReplyTo reply_{};
+  };
 
 
 }  // namespace tasuki::core

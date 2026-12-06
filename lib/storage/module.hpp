@@ -363,6 +363,7 @@ namespace tasuki::storage {
       path_[path.size()] = '\0';
       operation_ = operation;
       requested_ = busy_ = true;
+      request_.arm(this->scheduler().reply_to());
       const auto status =
           this->template schedule<&Module::Poll>(std::chrono::microseconds{0});
       if (status != core::Status::ok) {
@@ -371,12 +372,21 @@ namespace tasuki::storage {
       return status;
     }
 
+    // A step logs at most two lines (an entry and the listing limit, or the
+    // result), to the requester's session: it waits until they fit, so a
+    // listing or a result is never lost to a full output.
     void Poll() {
-      (void)machine_.tick(*this);
-      if (busy_ && this->template schedule<&Module::Poll>(kContinueDelay) !=
-                       core::Status::ok) {
+      if (request_.ready(2)) {
+        auto in = this->scheduler().enter(request_.reply());
+        (void)machine_.tick(*this);
+      }
+      if (!busy_) {
+        request_.done();
+      } else if (this->template schedule<&Module::Poll>(kContinueDelay) !=
+                 core::Status::ok) {
         (void)volume_.close();
         requested_ = busy_ = false;
+        request_.done();
       }
     }
 
@@ -423,6 +433,7 @@ namespace tasuki::storage {
       }
     }
 
+    core::ReplyRequest request_;  // who asked for the current operation
     std::array<std::uint8_t, 128> text_{};
     std::size_t text_size_ = 0;
     bool write_access_ = false;

@@ -130,10 +130,20 @@ namespace tasuki::drivers {
       step_ = 0;
       failed_ = false;
       requested_ = true;
+      request_.arm(this->scheduler().reply_to());
       return core::Status::ok;
     }
 
-    void Tick() { machine_.tick(*this, platform_.now()); }
+    // The loopback's result goes to whoever asked, once their stream has
+    // room for it; the next loopback is busy until then.
+    void Tick() {
+      machine_.tick(*this, platform_.now());
+      if (request_.reporting() && request_.ready(2)) {
+        auto in = this->scheduler().enter(request_.reply());
+        Report();
+        request_.done();
+      }
+    }
 
    private:
     // Loopback steps: for each order, drive low, high, low.
@@ -186,7 +196,9 @@ namespace tasuki::drivers {
       }
     };
 
-    bool Busy() const { return requested_ || machine_.state() != State::idle; }
+    bool Busy() const {
+      return requested_ || machine_.state() != State::idle || !request_.idle();
+    }
 
     // The first pattern drives out -> in, the second in -> out.
     unsigned DriverLine() const { return step_ < kPattern.size() ? out_ : in_; }
@@ -204,10 +216,8 @@ namespace tasuki::drivers {
       (void)Driver().set_direction(Direction::output, level);
     }
 
-    void Fail([[maybe_unused]] const char* why) {
-      I_("loopback P{}.{}->P{}.{} step {}: fail ({})", DriverLine() / 8u,
-         DriverLine() % 8u, SensorLine() / 8u, SensorLine() % 8u,
-         static_cast<unsigned>(step_), why);
+    void Fail(const char* why) {
+      why_ = why;
       failed_ = true;
       Finish();
     }
@@ -215,6 +225,15 @@ namespace tasuki::drivers {
     void Finish() {
       (void)expander_.pin(out_).set_direction(Direction::input);
       (void)expander_.pin(in_).set_direction(Direction::input);
+      request_.fired();
+    }
+
+    void Report() {
+      if (failed_) {
+        I_("loopback P{}.{}->P{}.{} step {}: fail ({})", DriverLine() / 8u,
+           DriverLine() % 8u, SensorLine() / 8u, SensorLine() % 8u,
+           static_cast<unsigned>(step_), why_);
+      }
       I_("exp loopback {}<->{}: {}", static_cast<unsigned>(out_),
          static_cast<unsigned>(in_), failed_ ? "fail" : "pass");
     }
@@ -231,6 +250,8 @@ namespace tasuki::drivers {
     std::uint8_t out_ = 0, in_ = 0;
     std::size_t step_ = 0;
     bool requested_ = false, failed_ = false;
+    const char* why_ = "";
+    core::ReplyRequest request_;  // who asked for the loopback
   };
 
 

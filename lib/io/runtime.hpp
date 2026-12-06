@@ -369,7 +369,15 @@ namespace tasuki::io {
           signals_->tick(now);
         }
       }
-      tools_.tick(*this);
+      // The bus tools report to whoever asked, a step at a time once the
+      // requester's stream has room for what a step logs (at most two
+      // lines), so the result is never lost to a full output.
+      if (tools_request_.idle()) {
+        tools_.tick(*this);
+      } else if (tools_request_.ready(2)) {
+        auto in = this->scheduler().enter(tools_request_.reply());
+        tools_.tick(*this);
+      }
     }
 
     // ----- signal console -----------------------------------------------
@@ -731,12 +739,13 @@ namespace tasuki::io {
       selected_ = selected;
       reset_requested_ = reset;
       requested_ = true;
+      tools_request_.arm(this->scheduler().reply_to());
       return core::Status::ok;
     }
 
-    enum class State : std::uint8_t { idle, probing, resetting };
+    enum class State : std::uint8_t { idle, probing, resetting, printing };
 
-    class Tools : public core::StateMachine<Tools, State, State::idle, 3> {
+    class Tools : public core::StateMachine<Tools, State, State::idle, 4> {
      public:
       void Step(State cs, State& ns, Runtime& self) {
         switch (cs) {
@@ -761,10 +770,10 @@ namespace tasuki::io {
               } else if (status == hal::Status::ok) {
                 self.map_[self.address_] = '*';
               }
-              if (error || ++self.address_ == 0x78) {
-                if (!error) {
-                  self.PrintMap();
-                }
+              if (!error && ++self.address_ == 0x78) {
+                self.map_line_ = 0;
+                ns = State::printing;  // the map, a line per step
+              } else if (error) {
                 self.bus_ = self.Next(self.bus_ + 1);
                 if (self.bus_ == kCount) {
                   self.Finish();
@@ -790,6 +799,19 @@ namespace tasuki::io {
                 ns = State::idle;
               } else {
                 self.BeginBus();
+              }
+            }
+            break;
+          case State::printing:
+            self.PrintMapLine(self.map_line_);
+            if (++self.map_line_ == kMapLines) {
+              self.bus_ = self.Next(self.bus_ + 1);
+              if (self.bus_ == kCount) {
+                self.Finish();
+                ns = State::idle;
+              } else {
+                self.BeginBus();
+                ns = State::probing;
               }
             }
             break;
@@ -892,6 +914,7 @@ namespace tasuki::io {
       }
       requested_ = false;
       I_("I2C {} complete", reset_requested_ ? "reset" : "scan");
+      tools_request_.done();
     }
 
     void ScanError([[maybe_unused]] hal::Status status) {
@@ -899,10 +922,16 @@ namespace tasuki::io {
          static_cast<std::uint32_t>(address_), enum_name(status));
     }
 
-    void PrintMap() {
-      I_("{} ACK map (7-bit; reserved addresses not probed)", BusName(bus_));
-      I_("   0 1 2 3 4 5 6 7 8 9 a b c d e f");
-      for (std::uint32_t row = 0; row < 8; ++row) {
+    // The bus's ACK map: a title, a column header and eight rows.
+    static constexpr std::size_t kMapLines = 10;
+
+    void PrintMapLine(std::size_t line) {
+      if (line == 0) {
+        I_("{} ACK map (7-bit; reserved addresses not probed)", BusName(bus_));
+      } else if (line == 1) {
+        I_("   0 1 2 3 4 5 6 7 8 9 a b c d e f");
+      } else {
+        const auto row = static_cast<std::uint32_t>(line - 2);
         std::array<char, 31> cells;
         cells.fill(' ');
         for (std::size_t column = 0; column < 16; ++column) {
@@ -959,6 +988,8 @@ namespace tasuki::io {
     Tools tools_;
     std::array<bool, kCount> selected_{};
     std::array<char, 128> map_{};
+    std::size_t map_line_ = 0;          // the next map line to print
+    core::ReplyRequest tools_request_;  // who asked for the scan or reset
     std::atomic<bool> ready_{false};
     hal::Status completion_ = hal::Status::ok;
     std::size_t bus_ = 0;

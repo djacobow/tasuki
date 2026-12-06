@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 #include "core/foundation/types.hpp"
@@ -41,6 +42,11 @@ namespace tasuki::core {
 
     // Defined with Session (core/schedule/session.hpp).
     bool expired() const;
+
+    // Whether the session's stream has room for that many lines now (or
+    // there is no one to reply to: empty or expired), so a task can write a
+    // delayed result whole instead of losing it.
+    bool ready(std::size_t lines = 1) const;
 
     friend bool operator==(const ReplyTo&, const ReplyTo&) = default;
   };

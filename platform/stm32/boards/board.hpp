@@ -40,6 +40,10 @@ namespace tasuki::platform::stm32 {
           TASUKI_COMMAND(Board, Reset, "reset", "Reset the MCU immediately")};
     }
 
+    static constexpr auto tasks() {
+      return std::array{TASUKI_TASK(Board, ReportTimer)};
+    }
+
     core::Status init(core::InitStage stage) {
       if (stage == core::InitStage::stage1) {
         I_("Tasuki {}; type help", board::kName);
@@ -60,12 +64,43 @@ namespace tasuki::platform::stm32 {
       return core::Status::ok;
     }
 
+    // `board timer` (docs/design/sessions.md, "Timers"): the requester is
+    // captured when the timer is armed, the interrupt only moves the request
+    // on, and "Timer fired" goes to the requester from a task, once its
+    // stream has room. Re-arming from the same connection moves the due
+    // time; anyone else gets busy until the report is out.
     core::Status Timer(std::uint32_t delay) {
-      return this->template timer<&Board::TimerFired>(
-          core::Microseconds{delay});
+      const auto reply = this->scheduler().reply_to();
+      if (timer_.reporting() || (timer_.armed() && !timer_.same(reply))) {
+        return core::Status::busy;
+      }
+      timer_.arm(reply);
+      const auto status =
+          this->template timer<&Board::TimerFired>(core::Microseconds{delay});
+      if (status != core::Status::ok) {
+        timer_.done();
+      }
+      return status;
     }
 
-    void TimerFired() { I_("Timer fired"); }
+    void TimerFired() {  // interrupt context
+      timer_.fired();
+      (void)this->scheduler().template schedule<&Board::ReportTimer>(
+          *this, core::Microseconds{0});
+    }
+
+    void ReportTimer() {
+      if (!timer_.ready()) {
+        (void)this->scheduler().template schedule<&Board::ReportTimer>(
+            *this, std::chrono::milliseconds{1});
+        return;
+      }
+      {
+        auto in = this->scheduler().enter(timer_.reply());
+        I_("Timer fired");
+      }
+      timer_.done();
+    }
 
     core::Status Reset() { return platform_.reset(); }
 
@@ -99,6 +134,7 @@ namespace tasuki::platform::stm32 {
 
     Platform& platform_;
     void (*log_transports_)(core::SchedulerInterface<Event>&);
+    core::ReplyRequest timer_;
   };
 
 }  // namespace tasuki::platform::stm32
