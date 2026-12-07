@@ -5,10 +5,13 @@
 # A console over up to four byte-stream ports (console::Console below). The
 # application builds it from the generated <node>_ports handles (only the
 # connected ports, in port order); the node reserves the ports, so no other
-# consumer can take them.
+# consumer can take them. Its properties are generated as
+# `<node>_<property>` constants beside the ports.
 compatible: tasuki/console
 description: One console (commands and logs) over any subset of byte-stream ports.
 handles: true
+properties:
+  format: {type: enum, values: [session, standard], default: session, description: "How each session writes lines (docs/spec/io.md, IO-015-19): session (a reply bare, its warnings and errors marked \"! \") or standard (the full log line, as the bench fixtures select); `log format` changes one session's."}
 consumes:
   port0: {interface: stream, optional: true, without: [port0], requires: {max_write: 512 bytes}}
   port1: {interface: stream, optional: true, without: [port1], requires: {max_write: 512 bytes}}
@@ -22,12 +25,33 @@ consumes:
 #include <span>
 #include <utility>
 
+#include "core/enum/enum.h"
 #include "core/logging/log_format.hpp"
 #include "core/schedule/session.hpp"
 #include "io/stream.hpp"
 #include "module.hpp"
 
 namespace tasuki::console {
+
+  // A console session's line format (docs/spec/io.md, IO-015-19): the
+  // session format (core::kSessionFormat) or the standard log line
+  // (core::kLogFormat).
+#define TASUKI_CONSOLE_FORMATS(X) \
+  X(session)                      \
+  X(standard)
+  TASUKI_ENUM(Format, std::uint8_t, TASUKI_CONSOLE_FORMATS)
+#undef TASUKI_CONSOLE_FORMATS
+
+  // The format a name spells (the `tasuki/console` node's `format`
+  // property, generated as a string); session for anything else.
+  constexpr Format format_named(std::string_view name) {
+    for (const auto& choice : enum_choices(Format{})) {
+      if (name == choice.name) {
+        return choice.value;
+      }
+    }
+    return Format::session;
+  }
 
   // The console behavior over any subset of byte-stream ports (UART, USB
   // CDC, TCP, ...; docs/spec/io.md "Byte streams"), without the module:
@@ -50,9 +74,15 @@ namespace tasuki::console {
   template <typename Platform, std::size_t N>
   class StreamSet {
    public:
+    // format: each session's format at every new connection.
     StreamSet(Platform& platform,
-              const std::array<io::stream::Stream, N>& streams)
-        : streams_(Make(platform, streams, std::make_index_sequence<N>{})) {}
+              const std::array<io::stream::Stream, N>& streams,
+              Format format = Format::session)
+        : streams_(Make(platform, streams, std::make_index_sequence<N>{})) {
+      for (auto& state : streams_) {
+        state.initial = &formatter(format);
+      }
+    }
 
     StreamSet(const StreamSet&) = delete;
     StreamSet& operator=(const StreamSet&) = delete;
@@ -101,17 +131,17 @@ namespace tasuki::console {
       }
     }
 
-    // Writes the diagnostic record to every connected port with room for
-    // it, after the marker of lines that port lost before (Overflow::mark).
-    // A port without room loses the line, and only that port: nothing waits
-    // for a slow port.
+    // Writes the diagnostic record to every connected port whose session's
+    // level shows it and that has room for it, after the marker of lines
+    // that port lost before (Overflow::mark). A port without room loses the
+    // line, and only that port: nothing waits for a slow port.
     void output(const core::LogRecord& record) {
       for (auto& state : streams_) {
-        if (!Connected(state)) {
+        if (!Connected(state) || record.severity < state.session.level()) {
           continue;
         }
         const std::size_t size =
-            state.formatter->size(record, core::LineKind::diagnostic);
+            state.session.formatter().size(record, core::LineKind::diagnostic);
         const Marker marker(state.lost_bytes);
         if (!state.stream.room_for(Erase(state) + marker.view().size() +
                                    size)) {
@@ -132,11 +162,26 @@ namespace tasuki::console {
       return index < N ? streams_[index].lost_lines : 0;
     }
 
-    // Show records' source locations after the message (on by default).
+    // The formatter a format names; the standard one with source locations
+    // unless locations(false).
+    const core::LogFormatter& formatter(Format format) const {
+      if (format == Format::session) {
+        return core::kSessionFormat;
+      }
+      return locations_ ? core::kLogFormat : core::kLogFormatWithoutLocations;
+    }
+
+    // Whether the standard format shows records' source locations after
+    // the message (on by default), for every session using it now or later.
     void locations(bool show) {
+      locations_ = show;
       for (auto& state : streams_) {
-        state.formatter =
-            show ? &core::kLogFormat : &core::kLogFormatWithoutLocations;
+        if (Standard(*state.initial)) {
+          state.initial = &formatter(Format::standard);
+        }
+        if (Standard(state.session.formatter())) {
+          state.session.formatter(formatter(Format::standard));
+        }
       }
     }
 
@@ -183,7 +228,8 @@ namespace tasuki::console {
       Input input;
       LineDisplay display;
       core::Session session;  // this stream's console session
-      const core::LogFormatter* formatter = &core::kLogFormat;
+      // The session's formatter at each new connection.
+      const core::LogFormatter* initial = &core::kSessionFormat;
       std::uint32_t connection = 0, line_errors = 0;
       // Bytes of lines lost since the last marker, and lines lost in all.
       std::uint32_t lost_bytes = 0, lost_lines = 0;
@@ -250,7 +296,7 @@ namespace tasuki::console {
         return core::Status::disconnected;
       }
       const std::size_t size =
-          state.formatter->size(record, core::LineKind::reply);
+          state.session.formatter().size(record, core::LineKind::reply);
       const std::size_t budget = state.stream.reply_budget();
       if (pace == core::Pace::now && state.replying &&
           state.reply_used + size > budget) {
@@ -291,9 +337,15 @@ namespace tasuki::console {
         [](void* owner) { return State(owner).stream.connection(); },
         SessionWrite,
         [](void* owner, const core::LogRecord& record) {
-          return State(owner).formatter->size(record, core::LineKind::reply);
+          return State(owner).session.formatter().size(record,
+                                                       core::LineKind::reply);
         },
         SessionRoom};
+
+    static bool Standard(const core::LogFormatter& formatter) {
+      return &formatter == &core::kLogFormat ||
+             &formatter == &core::kLogFormatWithoutLocations;
+    }
 
     static std::size_t Erase(const StreamState& state) {
       return state.stream.echo() ? state.display.before_log_size() : 0;
@@ -304,7 +356,7 @@ namespace tasuki::console {
     static bool Write(StreamState& state, const Marker& marker,
                       const core::LogRecord& record, core::LineKind kind) {
       core::LogScratch scratch;
-      const auto line = state.formatter->format(record, kind, scratch);
+      const auto line = state.session.formatter().format(record, kind, scratch);
       std::array<std::string_view, 5> pieces{marker.view()};
       for (std::size_t index = 0; index < line.count; ++index) {
         pieces[1 + index] = line.pieces[index];
@@ -364,12 +416,15 @@ namespace tasuki::console {
       return {StreamState{platform, streams[I]}...};
     }
 
-    // Tracks the stream's connection; false while nothing is connected.
+    // Tracks the stream's connection; false while nothing is connected. A
+    // new connection starts with the console's format and log level info.
     static bool Connected(StreamState& state) {
       const auto connection = state.stream.connection();
       if (connection != state.connection) {
         const auto counters = state.stream.counters();
         state.connection = connection;
+        state.session.level(core::Level::info);
+        state.session.formatter(*state.initial);
         state.input.reset();
         state.display.reset();
         state.lost_bytes = 0;
@@ -502,23 +557,41 @@ namespace tasuki::console {
 
     std::array<StreamState, N> streams_;
     std::size_t next_ = 0;
+    bool locations_ = true;
   };
 
   // One console module (a command source and log subscriber) over any
   // subset of byte-stream ports. The ports' providers own the hardware and
-  // outlive this module; stop() touches nothing.
+  // outlive this module; stop() touches nothing. Its commands, `log level`
+  // and `log format`, change the settings of the session they run in
+  // (docs/spec/services.md, SVC-003-05), so a program has one Console.
   template <typename Event, typename Platform, std::size_t N>
   class Console final : public Module<Console<Event, Platform, N>, Event> {
     using Base = Module<Console<Event, Platform, N>, Event>;
 
    public:
+    // format: each session's line format at every new connection (the
+    // `tasuki/console` node's `format`).
     Console(Platform& platform,
             const std::array<io::stream::Stream, N>& streams,
-            const char* name = nullptr)
-        : Base(name), streams_(platform, streams) {}
+            Format format = Format::session, const char* name = nullptr)
+        : Base(name), streams_(platform, streams, format) {}
 
     // "terminal": an application's own command module may be "console".
     static constexpr const char* name() { return "terminal"; }
+
+    static constexpr const char* command_prefix() { return "log"; }
+
+    static constexpr auto commands() {
+      return std::array{
+          TASUKI_COMMAND(Console, LogLevel, "level",
+                         "Set the lowest log level this session shows",
+                         core::arg("level")),
+          TASUKI_COMMAND(Console, LogFormat, "format",
+                         "Write this session's lines in the session or "
+                         "standard log format",
+                         core::arg("format"))};
+    }
 
     std::optional<InputLine> get_line() { return streams_.get_line(); }
 
@@ -548,6 +621,31 @@ namespace tasuki::console {
     }
 
    private:
+    // `log level LEVEL`: the session's level (core::Session::level()).
+    core::Status LogLevel(core::Level level) {
+      const auto reply = this->scheduler().reply_to();
+      if (reply.empty()) {
+        E_("Not in a console session");
+        return core::Status::invalid_context;
+      }
+      reply.session->level(level);
+      I_("Log level {}", core::enum_name(level));
+      return core::Status::ok;
+    }
+
+    // `log format session|standard`: the session's formatter; the reply is
+    // already in the new format.
+    core::Status LogFormat(Format format) {
+      const auto reply = this->scheduler().reply_to();
+      if (reply.empty()) {
+        E_("Not in a console session");
+        return core::Status::invalid_context;
+      }
+      reply.session->formatter(streams_.formatter(format));
+      I_("Log format {}", enum_name(format));
+      return core::Status::ok;
+    }
+
     StreamSet<Platform, N> streams_;
   };
 

@@ -124,6 +124,28 @@ class Accepted(unittest.TestCase):
                       "{{{{GPIOD, GPIO_PIN_14, false}, 1000000, 0, false}}}};", text)
         self.assertIn('{"mcu", "st/stm32h563zi", 0, 0, 100, 5000, 3}', text)  # defaults
 
+    def test_console_format(self):
+        """A handles node's properties reach gen::Io beside its ports
+        (docs/spec/io.md, IO-015-19): the console's format, session unless
+        set, as a fixture sets it."""
+        from tasuki_io.gen_cpp import generate
+        for setting, value in (("", "session"), (", format: standard", "standard")):
+            with self.subTest(value):
+                result = model(f"""
+                    devices:
+                      a: {{compatible: microchip/mcp3425, bus: i2c1 @ 0x68}}
+                      b: {{compatible: test/bridge, bus: {{from: spi1, cs: mcu.PD14, mode: 0, rate: 1 MHz}}}}
+                      console: {{compatible: tasuki/console{setting}}}
+                    """)
+                self.assertIn("static constexpr auto console_format = "
+                              f'std::string_view{{"{value}"}};',
+                              generate(result, {}, "app", None))
+        problem = failure("""
+            devices:
+              console: {compatible: tasuki/console, format: plain}
+            """)
+        self.assertIn("plain", str(problem))
+
     def test_sd_card_on_spi(self):
         result = model("""
             devices:

@@ -13,6 +13,22 @@ At its prompt, enter `help`, then `console echo "hello world"`. The echo
 handler receives one argument and logs `hello world`. Type `console exit`
 to return to your shell.
 
+What you type comes back marked `> `, and a command's reply is printed bare,
+with its warnings and errors marked `! `:
+
+```text
+> console echo "hello world"
+hello world
+> console exit extra
+! console exit: expected 0 to 0 arguments, received 1 (status invalid_argument)
+```
+
+Lines that aren't a reply to you, such as the startup message, keep the full
+log prefix (timestamp, level and where they came from), so they never look
+like part of an answer. Enter `log format standard` to see every line that
+way, and `log level warning` to hide the routine ones; both last until the
+program exits ([IO-015-19](../spec/io.md#io-015-19)).
+
 ## Add a command
 
 In `examples/console/console.cpp`, add this member to `app::Console`:

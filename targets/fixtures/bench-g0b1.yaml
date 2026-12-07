@@ -1,0 +1,5 @@
+# The NUCLEO-G0B1RE bench: the board alone, its console on the ST-LINK UART.
+schema: tasuki-fixture/1
+fixture: bench-g0b1
+board: nucleo-g0b1re
+io: bench-g0b1.io.yaml

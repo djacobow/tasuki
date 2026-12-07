@@ -153,6 +153,16 @@ class Fixtures(unittest.TestCase):
         self.assertNotIn("ssd1306", pair.facts)
         self.assertEqual(h755.io, ROOT / "targets/fixtures/bench-h755.io.yaml")
         self.assertEqual(LOADED.fixtures["bench-h503"].facts, ["ssd1306"])
+        self.assertEqual(LOADED.fixtures["bench-g0b1"].board, "nucleo-g0b1re")
+        # Every bench prints replies as standard log lines (TGT-009-06); the
+        # pairs include theirs.
+        for name, fixture in LOADED.fixtures.items():
+            with self.subTest(name):
+                text = fixture.io.read_text()
+                if name.startswith("pair-"):
+                    self.assertIn(f"include: [bench-{name[5:]}.io.yaml]", text)
+                else:
+                    self.assertIn("- set: {node: console, format: standard}", text)
 
     def test_resolution(self):
         result = targets.resolve(LOADED, "stm32", "nucleo-h563zi", ["uart"], False,

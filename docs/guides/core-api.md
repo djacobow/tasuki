@@ -135,8 +135,9 @@ line, at the cost of two arguments per call; `D_` and `I_` narrate and leave it
 empty. Outside modules, `TASUKI_LOG_AT(scheduler, level, ...)` records it, or
 pass `TASUKI_HERE` to `scheduler.log(level, TASUKI_HERE, format, ...)`.
 Subscribers decide whether to show it: `core::LogLocation` formats it as
-` (file.cpp:123)` to follow the message, the console and the host stdout sink
-show it, and `console.locations(false)` turns it off on a console.
+` (file.cpp:123)` to follow the message. The host stdout sink shows it, and
+so does the console on standard log lines (a reply in the session format
+leaves it out); `console.locations(false)` turns it off on a console.
 
 Logging is enabled by default and independent of commands. To build without it:
 
@@ -427,7 +428,7 @@ and command diagnostics print status names instead of numeric values.
 
 ## Log format
 
-The logging-enabled hello, system, host console, and STM32 examples use
+The standard log line is
 `[ddd:hh:mm:ss.mmm] L module.function: message`,
 with the context left aligned in 22 columns. Names longer than that are
 ellipsized for display; records retain their full names. Days expand past three
@@ -435,6 +436,12 @@ digits after 999 days. `tasuki::core::LogPrefix<Width>` supplies the shared pref
 formatter; subscribers still choose the output and line ending. Warnings, errors
 and fatal records end with their source location, ` (file.cpp:123)`
 (`core::LogLocation`), which leaves the prefix and the message where they were.
+
+A console writes diagnostic lines that way. A command's own reply is shorter
+by default: the command line marked `> `, the reply bare, its warnings and
+errors marked `! `. `log format standard` switches one session to the
+standard line, and an app's `console` node can make that the default (the
+bench fixtures do); see [IO-015-19](../spec/io.md#io-015-19).
 
 Log arguments print 64-bit integers in full, in decimal or hex, so statistics
 counters need no special handling; `core::LogAverage(total, count)` shows a

@@ -48,7 +48,7 @@ components = {
   # (app.io.yaml `console`: USART3, USB, TCP 1000, each with its feature).
   'console': {
     'include': ['console/console.hpp'],
-    'members': ['tasuki::console::Console<Event, Platform, std::tuple_size_v<decltype(gen::Io::console_ports)>> terminal{platform, io.console_ports};'],
+    'members': ['tasuki::console::Console<Event, Platform, std::tuple_size_v<decltype(gen::Io::console_ports)>> terminal{platform, io.console_ports, tasuki::console::format_named(gen::Io::console_format)};'],
     'consoles': ['terminal'],
   },
   # I2C1 users: IRQ routing and the I2cBus alias. Bus commands are `io

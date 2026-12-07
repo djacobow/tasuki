@@ -708,7 +708,7 @@ one line per tick. The description's
 driver but `handles: true`, so the checker reserves its ports and the
 generator adds `std::array<io::stream::Stream, N> console_ports` (the connected
 ports, in port order) to `gen::Io`; the composition builds `Console terminal{platform,
-io.console_ports}`. The STM32 console's `console` takes `vcp` (each board
+io.console_ports, format_named(gen::Io::console_format)}` (the node's `format`, IO-015-19). The STM32 console's `console` takes `vcp` (each board
 file's ST-LINK UART, named by role whatever its instance), `usb` and
 `tcp1000` (the application's TCP port), each present with its feature. `stm32::UartConsole<Event>` remains
 a standalone UART console for programs without a description.
@@ -743,13 +743,25 @@ whole line, and writes `<< input overrun: N bytes discarded >>` to that port
 once (N counting the dropped and discarded bytes). Commands already accepted
 keep their replies.
 
-<a name="io-015-19" href="#io-015-19">IO-015-19</a> **Formatters.** Each console port turns records into lines with its
+<a name="io-015-19" href="#io-015-19">IO-015-19</a> **Formatters.** Each console session turns records into lines with its
 formatter (`core::LogFormatter`, `lib/core/logging/log_format.hpp`), whose
-`size()` is exactly the length `format()` produces. `core::kLogFormat`, every
-port's formatter, writes the standard log line (timestamp, severity,
-context, message and, for `W_`, `E_` and `F_`, the source location) for
-session and diagnostic lines alike; `locations(false)` selects
-`core::kLogFormatWithoutLocations`.
+`size()` is exactly the length `format()` produces, and filters diagnostic
+lines by its log level (`core::Session::level()`, info by default): a port
+shows only the diagnostic lines at or above its session's level, and the
+logger's own minimum still applies first. A session's output is never
+filtered by level, except `D_`, shown only at level debug.
+`core::kSessionFormat`, the default, writes a session line bare (the command
+echo is `> command`) and marks warnings, errors and fatal lines `! `;
+diagnostic lines get the standard log line. `core::kLogFormat` writes the
+standard log line (timestamp, severity, context, message and, for `W_`, `E_`
+and `F_`, the source location) for both; `locations(false)` makes the standard
+format `core::kLogFormatWithoutLocations`. The `console` node's `format`
+property (`session` or `standard`, default `session`) is each session's format
+at every new connection; the generator gives it to the composition as
+`console_format`, and the bench fixtures set it to `standard`
+([TGT-009-06](targets.md#tgt-009-06)). A new connection also starts at level
+info. `log level` and `log format` change one session's settings
+([SVC-003-05](services.md#svc-003-05)).
 
 <a name="io-015-09" href="#io-015-09">IO-015-09</a> **`io::StreamBridge`** (`tasuki/stream-bridge`, `lib/io/stream_bridge.hpp`)
 copies bytes both ways between ports `a` and `b`, in atomic writes of up to

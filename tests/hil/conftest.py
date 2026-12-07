@@ -50,6 +50,11 @@ def hil_config(request):
     board_name = build_config.board_name(config)
     if board_name not in build_config.FAMILIES:
         pytest.fail('HIL supports ' + ' or '.join(build_config.FAMILIES))
+    if not build_config.load(build).get('fixture'):
+        # The fixture also sets the console's format to the standard log line,
+        # which every check reads (docs/spec/targets.md, TGT-009-06).
+        pytest.fail(f'HIL build requires its bench fixture; configure with --fixture '
+                    f'bench-{board_name[7:11]}')
     bootloader = config.get('bootloader', board_name == 'nucleo-h563zi')
     for key, value in dict(board=board_name, bootloader=bootloader).items():
         if options.get(key) != value:
@@ -61,7 +66,7 @@ def hil_config(request):
         if 'uart' not in build_config.features(build):
             pytest.fail('HIL build requires the uart feature; configure with tools/app.py setup '
                         f'BUILD --app examples/stm32_console/app.io.yaml --board {board_name} '
-                        '--features uart')
+                        f'--fixture bench-{board_name[7:11]} --features uart')
     elif build_config.small(config):
         # The USB console (software) and the bench's SSD1306 (its fixture).
         if 'usb' not in build_config.features(build) or \
@@ -75,7 +80,8 @@ def hil_config(request):
         missing = required - build_config.features(build)
         if missing:
             pytest.fail(f'HIL build requires features {",".join(sorted(missing))}; configure '
-                        'with tools/app.py setup BUILD --app examples/stm32_console/hil.io.yaml')
+                        'with tools/app.py setup BUILD --app examples/stm32_console/hil.io.yaml '
+                        f'--fixture bench-{board_name[7:11]}')
     if options.get('otp_programming', False):
         pytest.fail('Automated HIL forbids real OTP programming; use -Dotp_programming=false')
     require_openocd(config, path)

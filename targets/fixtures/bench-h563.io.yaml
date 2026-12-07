@@ -9,3 +9,6 @@ devices:
 signals:
   # MCP3425 input in volts (62.5 uV per code at gain 1).
   probe_V: {from: adc0.ch.0, unit: V, sample: {period: 200 ms}}
+overlays:
+  # The HIL suites read command replies as standard log lines.
+  - set: {node: console, format: standard}

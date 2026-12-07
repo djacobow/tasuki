@@ -5,6 +5,7 @@
 #include <limits>
 #include <string_view>
 
+#include "core/enum/choices.hpp"
 #include "core/format/format.hpp"
 #include "core/foundation/types.hpp"
 
@@ -81,6 +82,24 @@ namespace tasuki::core {
 
   // Ordered severity threshold; fatal has no special control-flow behavior.
   enum class Level { debug, info, warning, error, fatal };
+
+  // The levels' names, as commands spell them (`log level warning`).
+  [[nodiscard]] constexpr auto enum_choices(Level) {
+    return std::array<EnumChoice<Level>, 5>{{{"debug", Level::debug},
+                                             {"info", Level::info},
+                                             {"warning", Level::warning},
+                                             {"error", Level::error},
+                                             {"fatal", Level::fatal}}};
+  }
+
+  [[nodiscard]] constexpr const char* enum_name(Level level) {
+    for (const auto& choice : enum_choices(Level{})) {
+      if (choice.value == level) {
+        return choice.name;
+      }
+    }
+    return "unknown";
+  }
 
   // Who a log call is for: whoever the current work answers to (its session,
   // or the diagnostic log outside one), or the diagnostic log always (GI_,

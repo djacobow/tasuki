@@ -559,8 +559,7 @@ board before the next starts.
      24,272), about 300 of it per-session state a one-output build would
      remove. Neither board needs that, so the option is left for a board
      that does; [Small boards](#small-boards-one-output) still describes it.
-   - **Only the standard formatter** exists so far; the session formatter
-     comes with phase 4.
+   - **Only the standard formatter** existed until phase 4.
 3. **Simplify logging.** Remove the ready check, `hold`, the pressed threshold
    and the scheduler special case; diagnostic lines are drop-and-mark on every
    port. (Built: `Subscriber::ready`, `Logger::ready`, `kPressedRoom`, the
@@ -571,6 +570,24 @@ board before the next starts.
    logger's minimum stays as the floor at enqueue), a command to switch a
    session's formatter, and the session formatter as the default for
    sessions (the bench fixtures select the standard log formatter).
+
+   Built: `log level` and `log format` (`console::Console`, routed `log`),
+   `core::kSessionFormat` as the default, and the formatter and level held by
+   `core::Session`. Differences from the plan:
+
+   - **Settings last one connection.** A new connection on the stream (TCP,
+     a USB reopen) starts again with the console's format and level info, so
+     the next person to connect does not inherit them. The UART's connection
+     never changes, so its settings last until reset.
+   - **The format is a console node property.** `format: session|standard`
+     on `tasuki/console`; the generator writes a handles node's properties
+     beside its ports (`console_format`), and every bench fixture sets
+     `standard` with an overlay. The G0 gained a fixture (`bench-g0b1`,
+     nothing attached) for it, and the HIL harness now requires a fixture.
+   - **Commands on `Console`, not the console base.** Programs that group
+     several console modules (`stm32::Console`) would otherwise register
+     the `log` route twice; `UartConsole` and other standalone consoles have
+     no `log` commands.
 
 Acceptance tests, host first:
 

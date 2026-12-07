@@ -226,6 +226,36 @@ namespace tasuki::core {
         return line;
       }
     };
+
+    // The session format: a reply's lines bare, its warnings, errors and
+    // fatal lines after "! "; diagnostic lines as the standard log line, so
+    // they never read as part of a reply.
+    struct SessionFormat {
+      static bool Marked(const LogRecord& record) {
+        return record.severity >= Level::warning;
+      }
+
+      static std::size_t Size(const LogRecord& record, LineKind kind) {
+        if (kind == LineKind::diagnostic) {
+          return StandardLogFormat<true>::Size(record, kind);
+        }
+        return (Marked(record) ? 2 : 0) + record.message.size() + 2;
+      }
+
+      static LogLine Format(const LogRecord& record, LineKind kind,
+                            LogScratch& scratch) {
+        if (kind == LineKind::diagnostic) {
+          return StandardLogFormat<true>::Format(record, kind, scratch);
+        }
+        LogLine line;
+        if (Marked(record)) {
+          line.pieces[line.count++] = "! ";
+        }
+        line.pieces[line.count++] = record.message;
+        line.pieces[line.count++] = "\r\n";
+        return line;
+      }
+    };
   }  // namespace detail
 
   // Today's log line: timestamp, severity, context, message and, for W_, E_
@@ -237,5 +267,9 @@ namespace tasuki::core {
       detail::StandardLogFormat<false>::Size,
       detail::StandardLogFormat<false>::Format};
 
+  // A console session's default (docs/spec/io.md, IO-015-19): a reply bare,
+  // its warnings and errors marked "! ", diagnostic lines as kLogFormat.
+  inline constexpr LogFormatter kSessionFormat{detail::SessionFormat::Size,
+                                               detail::SessionFormat::Format};
 
 }  // namespace tasuki::core

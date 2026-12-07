@@ -778,7 +778,9 @@ sleep entry. Initialization failure and shutdown flush remaining records.
   outside the initial implementation scope.
 - <a name="core-024-04" href="#core-024-04">CORE-024-04</a> Levels: `debug`, `info`, `warning`, `error`, and `fatal`.
 - <a name="core-024-05" href="#core-024-05">CORE-024-05</a> a configurable minimum severity filters out lower-severity messages before
-  they enter the log buffer; it defaults to `info` and can be changed at runtime
+  they enter the log buffer; it defaults to `info` and can be changed at runtime.
+  Each console port then shows only the lines at or above its session's level
+  ([IO-015-19](docs/spec/io.md#io-015-19))
 - <a name="core-024-06" href="#core-024-06">CORE-024-06</a> `fatal` is only a logging severity in the initial version; it does not
   automatically halt, reset, or stop the scheduler
 - <a name="core-024-07" href="#core-024-07">CORE-024-07</a> Without subscribers, messages are discarded. A host subscriber could print to
@@ -815,7 +817,7 @@ sleep entry. Initialization failure and shutdown flush remaining records.
   console session ([CORE-005-03](#core-005-03)) `D_` to `F_` go to that
   session's stream alone, written at the call
   ([IO-015-16](docs/spec/io.md#io-015-16)); `D_` only when the session's level
-  is `debug`. Outside a session, and always from an interrupt, they go to the
+  is `debug` (`log level`, [SVC-003-05](docs/spec/services.md#svc-003-05)). Outside a session, and always from an interrupt, they go to the
   diagnostic log, buffered and delivered to every subscriber as above. `GI_`,
   `GW_` and `GE_` (`log_global()`) always go to the diagnostic log, for what
   every operator should see; there is no `GF_`. A session line's message is

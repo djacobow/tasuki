@@ -18,3 +18,6 @@ signals:
   # initializes (on-chip lines start first), with 10 ms for the supply and
   # the I2C pull-ups to rise before exp0 and its bus are probed.
   exp0_power: {to: mcu.PG8, active: high, initial: on, settle: 10 ms}
+overlays:
+  # The HIL suites read command replies as standard log lines.
+  - set: {node: console, format: standard}

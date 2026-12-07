@@ -223,7 +223,7 @@ def generate(model: Model, ids: dict[str, int], namespace: str, lock_path: str |
                and model.devices[path].binding.driver.init is not None]
     used = inputs(model) + ([lock_path] if lock_path else [])
     out = [header("cpp", sorted(used), "//"), "#pragma once\n\n",
-           "#include <array>\n#include <cstddef>\n#include <cstdint>\n\n",
+           "#include <array>\n#include <cstddef>\n#include <cstdint>\n#include <string_view>\n\n",
            '#include "io/runtime.hpp"\n']
     if any(d.binding.handles for d in model.devices.values()):
         out.append('#include "io/stream.hpp"\n')
@@ -294,6 +294,14 @@ def generate(model: Model, ids: dict[str, int], namespace: str, lock_path: str |
                    f"{identifier(path)}_ports{{{{")
         out.append(", ".join(_device_handle(model, path, name, device.binding.location)
                              for name in ports) + "}};\n")
+        # Its properties, for the application to pass on (a console's format).
+        for name, spec in device.binding.properties.items():
+            if name not in device.properties:
+                continue
+            value = device.properties[name]
+            shown = (f'std::string_view{{"{value}"}}' if spec.type in ("enum", "string")
+                     else literal(value, device.binding.location))
+            out.append(f"    static constexpr auto {identifier(path)}_{name} = {shown};\n")
     if model.signals:
         count = len(model.signals)
         out.append(f"    std::array<tasuki::io::Channel, {count}> channels{{{{\n")

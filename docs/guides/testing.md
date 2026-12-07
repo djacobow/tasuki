@@ -75,7 +75,7 @@ uv pip install --python build/hil-venv/bin/python --reinstall-package watcher \
 
 export PATH="$PWD/tools/external/arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi/bin:$PATH"
 python3 tools/app.py setup build/boot-h563 --app examples/stm32_console/hil.io.yaml \
-  --probe-serial <ST-LINK-serial>
+  --fixture bench-h563 --probe-serial <ST-LINK-serial>
 cp tests/hil/nucleo-h563zi.toml.example local/hil/nucleo-h563zi.toml
 ```
 
@@ -89,8 +89,10 @@ Edit `local/hil/nucleo-h563zi.toml` with the board's ST-LINK serial
 `/dev/serial/by-id/`, the build directory, and GDB path. Use
 `/dev/serial/by-id/` paths rather than numbered `ttyACM` devices. The HIL
 fixtures require the features the `hil` variant selects (they read the
-build's `build-config.json`, which records every artifact's path); select
-the matching bench fixture to include attached devices such as the SD reader. The suite
+build's `build-config.json`, which records every artifact's path) and the
+board's bench fixture, which adds attached devices such as the SD reader and
+makes the console write every line in the standard log format the checks
+read ([TGT-009-06](../spec/targets.md#tgt-009-06)). The suite
 recompiles the selected build before programming, so the factory HEX, both
 slot ELFs and OTA package match.
 
@@ -192,7 +194,7 @@ counts them).
 
 ```sh
 python3 tools/app.py setup build/hil-g0 --app examples/stm32_console/app.io.yaml \
-  --board nucleo-g0b1re --features uart --probe-serial <ST-LINK-serial>
+  --board nucleo-g0b1re --fixture bench-g0b1 --features uart --probe-serial <ST-LINK-serial>
 cp tests/hil/nucleo-g0b1re.toml.example local/hil/nucleo-g0b1re.toml   # then edit
 python3 tools/hil.py up nucleo-g0b1re
 build/hil-venv/bin/python -B -m pytest --hil --hil-config local/hil/nucleo-g0b1re.toml \

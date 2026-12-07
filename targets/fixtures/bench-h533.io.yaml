@@ -3,3 +3,6 @@ schema: tasuki-io/1
 devices:
   # SSD1306 128x64 display at 0x3c on I2C1 (PB6 SCL / PB7 SDA).
   oled: {compatible: solomon/ssd1306, bus: i2c1 @ 0x3c}
+overlays:
+  # The HIL suites read command replies as standard log lines.
+  - set: {node: console, format: standard}

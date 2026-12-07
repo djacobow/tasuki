@@ -3,7 +3,8 @@
 # installs the console image. OpenOCD must already be serving this board; use
 # distinct ports if another board's server runs. Configure the build with
 #   python3 tools/app.py setup build/hil-g0 --app examples/stm32_console/app.io.yaml \
-#     --board nucleo-g0b1re --features uart --probe-serial <ST-LINK-serial>
+#     --board nucleo-g0b1re --fixture bench-g0b1 --features uart \
+#     --probe-serial <ST-LINK-serial>
 board = "nucleo-g0b1re"
 build = "build/hil-g0"
 uart = "/dev/serial/by-id/usb-STMicroelectronics_STM32_STLink_<serial>-if02"

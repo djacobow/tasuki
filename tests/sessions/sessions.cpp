@@ -201,14 +201,18 @@ namespace {
   };
 
   struct Bench {
-    // echo: whether stream a echoes typed input, as a terminal's port does.
-    explicit Bench(bool echo = false) : echo_a(echo) {}
+    // echo: whether stream a echoes typed input, as a terminal's port does;
+    // format: the sessions' line format.
+    explicit Bench(bool echo = false, tasuki::console::Format format =
+                                          tasuki::console::Format::session)
+        : echo_a(echo), format(format) {}
 
     bool echo_a;
+    tasuki::console::Format format;
     test::Fake platform;
     QuietStream a{echo_a}, b;
     tasuki::console::Console<test::Event, test::Fake, 2> console{
-        platform, {a.stream(), b.stream()}};
+        platform, {a.stream(), b.stream()}, format};
     Probe probe;
     Alarm alarm;
     Script script;
@@ -233,7 +237,8 @@ namespace {
   };
 
   // The messages of an output's log lines, in order, without the log prefix
-  // (and location) or line end; other text (markers) as it is.
+  // (and location), the session format's "! " or line end; other text
+  // (markers) as it is.
   std::vector<std::string> Messages(const std::string& output) {
     std::vector<std::string> messages;
     std::size_t start = 0;
@@ -250,11 +255,43 @@ namespace {
         if (where != std::string::npos) {
           line = line.substr(0, where);
         }
+      } else if (line.starts_with("! ")) {
+        line = line.substr(2);
       }
       messages.push_back(line);
       start = end + 2;
     }
     return messages;
+  }
+
+  // An output's lines as written, without line ends.
+  std::vector<std::string> Lines(const std::string& output) {
+    std::vector<std::string> lines;
+    std::size_t start = 0;
+    while (start < output.size()) {
+      auto end = output.find("\r\n", start);
+      if (end == std::string::npos) {
+        end = output.size();
+      }
+      lines.push_back(output.substr(start, end - start));
+      start = end + 2;
+    }
+    return lines;
+  }
+
+  // Whether a line is a standard log line (it starts with the timestamp).
+  bool Prefixed(const std::string& line) {
+    return line.starts_with("[000:") && line.find("] ") == 17;
+  }
+
+  // The line whose message (as Messages() finds it) is text.
+  std::string LineOf(const std::string& output, std::string_view text) {
+    for (const auto& line : Lines(output)) {
+      if (Messages(line + "\r\n").front() == text) {
+        return line;
+      }
+    }
+    return "";
   }
 
   std::size_t Count(const std::vector<std::string>& lines,
@@ -442,7 +479,8 @@ TEST_CASE("a session takes its next line only once a whole reply fits") {
 }
 
 TEST_CASE("a session's listing ends when its connection does") {
-  Bench bench;
+  // Standard lines (about 60 bytes), so the listing outgrows the room.
+  Bench bench(false, tasuki::console::Format::standard);
   bench.Run({{},
              [&] {
                bench.a.capacity = 260;
@@ -612,6 +650,87 @@ TEST_CASE("a delayed result waits for room and arrives once") {
   });
   bench.Run(std::move(steps));
 }
+
+TEST_CASE(
+    "the session format: the command marked, its reply bare, its errors "
+    "marked, diagnostic lines prefixed") {
+  Bench bench;
+  bench.a.type("probe say\nprobe warn\n");
+  bench.Run({{}, {}, {}, [&] {
+               const auto a = Lines(bench.a.output);
+               CHECK(Count(a, "> probe say") == 1);
+               CHECK(Count(a, "said once") == 1);
+               CHECK(Count(a, "! for the caller") == 1);  // E_ in a command
+               CHECK(Prefixed(LineOf(bench.a.output, "for everyone")));  // GE_
+               CHECK(Prefixed(LineOf(bench.b.output, "for everyone")));
+             }});
+}
+
+TEST_CASE("log format changes one session's format until it reconnects") {
+  Bench bench;
+  bench.a.type("log format standard\nprobe say\n");
+  bench.b.type("probe say\n");
+  bench.Run({{},
+             {},
+             {},
+             [&] {
+               CHECK(Prefixed(LineOf(bench.a.output, "Log format standard")));
+               CHECK(Prefixed(LineOf(bench.a.output, "said once")));
+               CHECK(Count(Lines(bench.b.output), "said once") == 1);  // bare
+               bench.a.reconnect();
+               bench.a.output.clear();
+               bench.a.type("probe say\n");
+             },
+             {},
+             [&] {
+               // A new connection starts with the console's format.
+               CHECK(Count(Lines(bench.a.output), "said once") == 1);
+             }});
+}
+
+TEST_CASE(
+    "log level hides diagnostic lines below it on that port only, never the "
+    "session's own replies") {
+  Bench bench;
+  const core::LogRecord warning{0, core::Level::warning, "test", "task",
+                                "a diagnostic warning"};
+  const core::LogRecord error{0, core::Level::error, "test", "task",
+                              "a diagnostic error"};
+  bench.a.type("log level error\nprobe say\n");
+  bench.Run({{},
+             {},
+             {},
+             [&] {
+               CHECK(bench.console.session(0).level() == core::Level::error);
+               CHECK(Count(Lines(bench.a.output), "Log level error") == 1);
+               CHECK(Count(Lines(bench.a.output), "said once") == 1);
+               bench.console.output(warning);
+               bench.console.output(error);
+               const auto a = Messages(bench.a.output);
+               const auto b = Messages(bench.b.output);
+               CHECK(Count(a, "a diagnostic warning") == 0);
+               CHECK(Count(a, "a diagnostic error") == 1);
+               CHECK(Count(b, "a diagnostic warning") == 1);
+               bench.a.reconnect();
+             },
+             {},
+             [&] {
+               // A new connection starts at info.
+               bench.console.output(warning);  // after the connection check
+               CHECK(bench.console.session(0).level() == core::Level::info);
+               CHECK(Count(Messages(bench.a.output), "a diagnostic warning") ==
+                     1);
+             }});
+}
+
+TEST_CASE("log commands outside a session are refused") {
+  Bench bench;
+  bench.Run({{}, [&] {
+               CHECK(bench.console.command_source().dispatch(
+                         "log level debug") == core::Status::invalid_context);
+               CHECK(bench.console.session(0).level() == core::Level::info);
+             }});
+}
 #endif
 
 TEST_CASE("each formatter's size is the length of what it formats") {
@@ -621,7 +740,8 @@ TEST_CASE("each formatter's size is the length of what it formats") {
   located.severity = core::Level::warning;
   located.location = {"careful.cpp", 1234};
   for (const auto* formatter :
-       {&core::kLogFormat, &core::kLogFormatWithoutLocations}) {
+       {&core::kLogFormat, &core::kLogFormatWithoutLocations,
+        &core::kSessionFormat}) {
     for (const auto& record : {plain, located}) {
       for (const auto kind :
            {core::LineKind::reply, core::LineKind::diagnostic}) {
@@ -646,4 +766,18 @@ TEST_CASE("each formatter's size is the length of what it formats") {
   CHECK(text ==
         "[000:01:02:03.004] W board.Version         : Application 0.1"
         " (careful.cpp:1234)\r\n");
+  // The session format: a reply bare, its warnings marked; diagnostic
+  // lines standard.
+  auto session = [](const core::LogRecord& record, core::LineKind kind) {
+    core::LogScratch scratch;
+    std::string line;
+    for (const auto piece :
+         core::kSessionFormat.format(record, kind, scratch).view()) {
+      line += piece;
+    }
+    return line;
+  };
+  CHECK(session(plain, core::LineKind::reply) == "Application 0.1\r\n");
+  CHECK(session(located, core::LineKind::reply) == "! Application 0.1\r\n");
+  CHECK(session(located, core::LineKind::diagnostic) == text);
 }

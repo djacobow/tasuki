@@ -107,8 +107,8 @@ TEST_CASE("warnings show where they were logged, unless turned off") {
   test::Fake platform;
   FakeStream tcp;
   tcp.echo = false;
-  tasuki::console::Console<test::Event, test::Fake, 1> console{platform,
-                                                               {tcp.stream()}};
+  tasuki::console::Console<test::Event, test::Fake, 1> console{
+      platform, {tcp.stream()}, tasuki::console::Format::standard};
   core::LogRecord record{0, core::Level::warning, "test", "task", "careful"};
   record.location = {"careful.cpp", 12};
   console.output(record);

@@ -223,14 +223,23 @@ board led 3 off
 board button
 board stats
 board timer 1000000
+log level warning
+log format standard
 board reset
 ```
 
 `board timer <microseconds>` starts a one-shot Tasuki timer with a positive
-unsigned decimal delay. Its interrupt-time callback queues a `Timer fired` log;
-normal idle-time logging delivers it to the console outputs. Issuing the command
-again replaces the pending timer. Invalid, zero, or overflowing arguments are
+unsigned decimal delay. Its interrupt-time callback schedules a task, which
+answers `Timer fired` on the port that started the timer. Issuing the command
+again from the same port moves the pending timer; another port gets `busy`
+until it has fired. Invalid, zero, or overflowing arguments are
 rejected. This command is shared by the H755 and H563 board consoles.
+
+`log level` and `log format` change only the port you type them on, until it
+reconnects: the lowest level of log line it shows (`debug` to `fatal`; your
+own replies always show), and whether replies come bare (`session`, the
+default) or as full log lines (`standard`). See
+[SVC-003-05](../spec/services.md#svc-003-05).
 
 `board version` prints the application major/minor/build, Git commit and dirty
 flag. Local build numbers appear as `local`; see [version identity checks](testing.md#version-identity-checks).

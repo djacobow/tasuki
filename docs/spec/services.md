@@ -228,6 +228,15 @@ line only while the stream has room for a whole reply (IO-015-17), and
 `replied()` (optional for other console modules) ends the reply's budget once
 the command returns.
 
+<a name="svc-003-05" href="#svc-003-05">SVC-003-05</a> `console::Console` has two commands, routed `log` whatever the module's
+name, so a program has one `Console`. Each changes the settings of the session
+it runs in, until that session's stream connects again
+([IO-015-19](io.md#io-015-19)): `log level LEVEL` (`debug`, `info`,
+`warning`, `error` or `fatal`) sets the lowest diagnostic level its port shows,
+and `log format FORMAT` (`session` or `standard`) its formatter; each replies
+with the new setting, already in effect. Outside a session they fail with
+`invalid_context`.
+
 <a name="bootloader-ota-and-reliability-services"></a>
 <a name="svc-004"></a>
 

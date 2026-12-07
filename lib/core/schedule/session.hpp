@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "core/logging/log.hpp"
+#include "core/logging/log_format.hpp"
 #include "core/platform/platform.hpp"
 #include "core/schedule/job.hpp"
 
@@ -70,11 +71,17 @@ namespace tasuki::core {
       return operations_->room(owner_, connection);
     }
 
-    // The lowest severity of its own output the session shows; only D_ is
-    // ever below it (info by default).
+    // The session's log level (info by default): the lowest severity of
+    // diagnostic line its stream shows. Of its own output, only D_ is ever
+    // hidden, unless the level is debug.
     Level level() const { return level_; }
 
     void level(Level level) { level_ = level; }
+
+    // How its stream writes lines (IO-015-19); kSessionFormat by default.
+    const LogFormatter& formatter() const { return *formatter_; }
+
+    void formatter(const LogFormatter& formatter) { formatter_ = &formatter; }
 
    private:
     template <typename, typename, typename, typename, std::size_t, std::size_t>
@@ -82,6 +89,7 @@ namespace tasuki::core {
 
     void* owner_;
     const Operations* operations_;
+    const LogFormatter* formatter_ = &kSessionFormat;
     Level level_ = Level::info;
     Listing listing_;  // the session's report in progress, if any
   };

@@ -304,6 +304,12 @@ devices:
 | <a name="tgt-009-02" href="#tgt-009-02">TGT-009-02</a> | `bench-h755` | NCA9555 on I2C4, PA8–PE11 loopback resistor, SSD1306 on I2C1, SD reader on SPI1 |
 | <a name="tgt-009-03" href="#tgt-009-03">TGT-009-03</a> | `bench-h503`, `bench-h533` | SSD1306 on I2C1 |
 | <a name="tgt-009-04" href="#tgt-009-04">TGT-009-04</a> | `pair-h563`, `pair-h755` | Their board's bench, plus the remote bus to the other board |
+| <a name="tgt-009-05" href="#tgt-009-05">TGT-009-05</a> | `bench-g0b1` | Nothing attached |
+
+<a name="tgt-009-06" href="#tgt-009-06">TGT-009-06</a> Every fixture sets the
+app's `console` node's `format` to `standard`
+([IO-015-19](io.md#io-015-19)), the line format the HIL suites read, so an app
+built with a fixture has a `console` node.
 
 <a name="glossary"></a>
 <a name="tgt-010"></a>

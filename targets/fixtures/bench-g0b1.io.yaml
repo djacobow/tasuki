@@ -1,0 +1,6 @@
+# The NUCLEO-G0B1RE bench's IO (targets/fixtures/bench-g0b1.yaml): nothing
+# attached.
+schema: tasuki-io/1
+overlays:
+  # The HIL suite reads command replies as standard log lines.
+  - set: {node: console, format: standard}
