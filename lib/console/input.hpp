@@ -24,7 +24,7 @@ namespace tasuki::console {
   // without sessions).
   struct InputLine {
     Line line;
-    core::ReplyTo session;
+    core::ReplyTo reply_to;  // the session the line runs in
   };
 
   // Line collection from a byte stream, in task context: CR, LF and CRLF end

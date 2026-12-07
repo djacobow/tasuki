@@ -122,6 +122,7 @@ namespace tasuki::core {
       ReplyTo (*reply_to)(void*);
       void (*reply)(void*, const ReplyTo&);
       Status (*list)(void*, void*, Listing::Report, std::uint32_t);
+      Time (*now)(void*);
     };
 
    public:
@@ -176,11 +177,15 @@ namespace tasuki::core {
                std::uint32_t argument) {
               return static_cast<Impl*>(self)->StartListing(owner, report,
                                                             argument);
-            }
+            },
+            [](void* self) { return static_cast<Impl*>(self)->platform_.now(); }
       };
       object_ = &implementation;
       operations_ = &operations;
     }
+
+    // The platform's monotonic time in microseconds.
+    Time now() const { return operations_->now(object_); }
 
     // Schedule a registered module/task pair, replacing its pending request.
     // Function must appear in M::tasks() (checked at compile time). Repeat uses
@@ -346,7 +351,7 @@ namespace tasuki::core {
     // `log(Level::info, "rate {} Hz", rate)`). Captures timestamp, context and
     // formatted text now. Inside a console session (Context::reply) the line
     // is the session's: written to its stream now, whole or not at all
-    // (core::Session); full when it did not fit, disconnected when the
+    // (core::ConsolePort); full when it did not fit, disconnected when the
     // session's connection has changed. Elsewhere it is buffered for the
     // diagnostic log and delivered later: truncated for accepted shortened
     // text, full for a dropped record. Without a logger, or with logging

@@ -374,9 +374,11 @@ namespace tasuki::storage {
 
     // A step logs at most two lines (an entry and the listing limit, or the
     // result), to the requester's session: it waits until they fit, so a
-    // listing or a result is never lost to a full output.
+    // listing or a result is not lost to a full output; after
+    // core::ReplyRequest::kWait without room it carries on best effort, so
+    // an unread console cannot keep the volume reserved.
     void Poll() {
-      if (request_.ready(2)) {
+      if (request_.ready(this->scheduler().now(), 2)) {
         auto in = this->scheduler().enter(request_.reply());
         (void)machine_.tick(*this);
       }

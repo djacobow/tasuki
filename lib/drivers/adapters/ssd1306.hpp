@@ -127,23 +127,32 @@ namespace tasuki::drivers {
       return Submit(panel_.refresh());
     }
 
-    // A command's result goes to whoever gave it, once their stream has
-    // room; the automatic display (show()) reports nothing.
+    // The bus is released as soon as the panel finishes; a command's result
+    // then goes to whoever gave it, once their stream has room (or
+    // core::ReplyRequest::kWait has passed), so a console nobody reads
+    // never holds the bus. The automatic display (show()) reports nothing.
     void Tick() {
       panel_.tick();
-      if (pending_ && panel_.result() && (quiet_ || request_.ready())) {
+      if (pending_ && panel_.result()) {
         pending_ = false;
         bus_.release();
-        const bool ok = *panel_.result() == tasuki::hal::Status::ok;
-        if (!ok) {
+        result_ = *panel_.result();
+        if (result_ != tasuki::hal::Status::ok) {
           live_ = false;
         }
-        if (!quiet_) {
+        if (quiet_) {
+          request_.done();
+        } else {
+          (void)request_.fired();
+        }
+      }
+      if (request_.reporting() && request_.ready(this->scheduler().now())) {
+        {
           auto in = this->scheduler().enter(request_.reply());
-          if (ok) {
+          if (result_ == tasuki::hal::Status::ok) {
             I_("SSD1306 update complete");
           } else {
-            E_("SSD1306: {}", enum_name(*panel_.result()));
+            E_("SSD1306: {}", enum_name(result_));
           }
         }
         request_.done();
@@ -151,7 +160,11 @@ namespace tasuki::drivers {
     }
 
    private:
-    bool Acquire() { return !pending_ && bus_.acquire(); }
+    // Busy while the panel works and while a command's result waits for
+    // its requester.
+    bool Acquire() {
+      return !pending_ && !request_.reporting() && bus_.acquire();
+    }
 
     core::Status Submit(tasuki::hal::Status status) {
       if (status != tasuki::hal::Status::ok) {
@@ -169,6 +182,7 @@ namespace tasuki::drivers {
     Bus& bus_;
     tasuki::drivers::Ssd1306 panel_;
     bool pending_ = false, live_ = true, quiet_ = false;
+    tasuki::hal::Status result_ = tasuki::hal::Status::ok;  // the last update's
     core::ReplyRequest request_;  // who gave the command being shown
   };
 }  // namespace tasuki::drivers

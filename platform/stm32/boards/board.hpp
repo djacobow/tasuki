@@ -64,17 +64,19 @@ namespace tasuki::platform::stm32 {
       return core::Status::ok;
     }
 
-    // `board timer` (docs/design/sessions.md, "Timers"): the requester is
-    // captured when the timer is armed, the interrupt only moves the request
-    // on, and "Timer fired" goes to the requester from a task, once its
-    // stream has room. Re-arming from the same connection moves the due
-    // time; anyone else gets busy until the report is out.
+    // `board timer` (docs/design/sessions.md, "Timers"; PROJECT.md
+    // CORE-005-04): the requester is captured when the timer is armed, the
+    // interrupt only moves the request on, and "Timer fired" goes to the
+    // requester from a task, once its stream has room. Re-arming from the
+    // same connection moves the due time; anyone else gets busy until the
+    // report is out. Admission and the timer's replacement happen under one
+    // guard, so the interrupt cannot fire between them.
     core::Status Timer(std::uint32_t delay) {
       const auto reply = this->scheduler().reply_to();
-      if (timer_.reporting() || (timer_.armed() && !timer_.same(reply))) {
+      core::Guard guard(platform_);
+      if (!timer_.accept(reply)) {
         return core::Status::busy;
       }
-      timer_.arm(reply);
       const auto status =
           this->template timer<&Board::TimerFired>(core::Microseconds{delay});
       if (status != core::Status::ok) {
@@ -84,13 +86,17 @@ namespace tasuki::platform::stm32 {
     }
 
     void TimerFired() {  // interrupt context
-      timer_.fired();
-      (void)this->scheduler().template schedule<&Board::ReportTimer>(
-          *this, core::Microseconds{0});
+      if (timer_.fired()) {
+        (void)this->scheduler().template schedule<&Board::ReportTimer>(
+            *this, core::Microseconds{0});
+      }
     }
 
     void ReportTimer() {
-      if (!timer_.ready()) {
+      if (!timer_.reporting()) {
+        return;
+      }
+      if (!timer_.ready(this->scheduler().now())) {
         (void)this->scheduler().template schedule<&Board::ReportTimer>(
             *this, std::chrono::milliseconds{1});
         return;

@@ -4,6 +4,7 @@
 // can inspect, a bounded output buffer and connections it controls.
 
 #include <cstdint>
+#include <functional>
 #include <string>
 
 #include "io/stream.hpp"
@@ -23,6 +24,9 @@ namespace testing_streams {
     bool echo = true;
     stream::Delivery delivery{};
     stream::Counters counters{};
+    // Runs once at the start of the next write, then clears: lets a test
+    // change the connection in the middle of the console's output.
+    std::function<void()> before_write;
 
     stream::Stream stream() {
       return {this, 0, echo ? &kEcho : &kQuiet, delivery};
@@ -48,6 +52,11 @@ namespace testing_streams {
                       std::span<const std::string_view> pieces,
                       std::uint32_t connection) {
       auto& self = Self(owner);
+      if (self.before_write) {
+        const auto hook = std::move(self.before_write);
+        self.before_write = nullptr;
+        hook();
+      }
       std::size_t size = 0;
       for (const auto piece : pieces) {
         size += piece.size();

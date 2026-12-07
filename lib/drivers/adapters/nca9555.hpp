@@ -138,7 +138,7 @@ namespace tasuki::drivers {
     // room for it; the next loopback is busy until then.
     void Tick() {
       machine_.tick(*this, platform_.now());
-      if (request_.reporting() && request_.ready(2)) {
+      if (request_.reporting() && request_.ready(this->scheduler().now(), 2)) {
         auto in = this->scheduler().enter(request_.reply());
         Report();
         request_.done();

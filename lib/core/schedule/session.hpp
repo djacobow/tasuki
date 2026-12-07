@@ -19,12 +19,15 @@ namespace tasuki::core {
            // job can write it again once there is room
   };
 
-  // A console session as the core sees it (docs/design/sessions.md): the
-  // command context of one console stream, a fixed object its console owns
-  // and outlives every handle to. Output logged in the session (I_ and
-  // friends while it is current) goes to its stream alone, written whole,
-  // through the operations below. Task context only.
-  class Session {
+  // A console port as the core sees it (docs/spec/io.md, IO-015-22): a
+  // fixed object its console owns and outlives every handle to. Each
+  // connection on the port is a console session (IO-015-23), named by this
+  // object and the connection (ReplyTo). Output logged in the session (I_ and
+  // friends while it is current) goes to the port's stream alone, written
+  // whole, through the operations below. The settings and listing belong to
+  // the current connection; the console resets them at a new one. Task
+  // context only.
+  class ConsolePort {
    public:
     struct Operations {
       // The stream's current connection; 0 while nothing is connected.
@@ -50,11 +53,11 @@ namespace tasuki::core {
     // per line.
     static constexpr std::size_t kLineBound = 256;
 
-    Session(void* owner, const Operations* operations)
+    ConsolePort(void* owner, const Operations* operations)
         : owner_(owner), operations_(operations) {}
 
-    Session(const Session&) = delete;
-    Session& operator=(const Session&) = delete;
+    ConsolePort(const ConsolePort&) = delete;
+    ConsolePort& operator=(const ConsolePort&) = delete;
 
     std::uint32_t connection() const { return operations_->connection(owner_); }
 
@@ -78,7 +81,7 @@ namespace tasuki::core {
 
     void level(Level level) { level_ = level; }
 
-    // How its stream writes lines (IO-015-19); kSessionFormat by default.
+    // How its stream writes lines (IO-015-19); kPlainFormat by default.
     const LogFormatter& formatter() const { return *formatter_; }
 
     void formatter(const LogFormatter& formatter) { formatter_ = &formatter; }
@@ -89,30 +92,38 @@ namespace tasuki::core {
 
     void* owner_;
     const Operations* operations_;
-    const LogFormatter* formatter_ = &kSessionFormat;
+    const LogFormatter* formatter_ = &kPlainFormat;
     Level level_ = Level::info;
     Listing listing_;  // the session's report in progress, if any
   };
 
   inline bool ReplyTo::expired() const {
-    return session != nullptr && session->connection() != connection;
+    return port != nullptr && port->connection() != connection;
   }
 
   inline bool ReplyTo::ready(std::size_t lines) const {
-    return session == nullptr || expired() ||
-           session->room(connection) >= lines * Session::kLineBound;
+    return port == nullptr || expired() ||
+           port->room(connection) >= lines * ConsolePort::kLineBound;
   }
 
   // Work a command sets off that reports back later (docs/design/
   // sessions.md, "Reply handles"): the requester's handle and the request's
   // state, so a later command cannot take over an earlier caller's reply.
-  // idle -> armed (arm(), task context) -> reporting (fired(), from any
-  // context, including the interrupt a timer fires in) -> idle (done()).
-  // Report in task context: wait until ready(), then `auto in =
-  // scheduler().enter(request.reply());` and log the result.
+  // idle -> armed (accept() or arm(), task context) -> reporting (fired(),
+  // from any context, including the interrupt a timer fires in) -> idle
+  // (done()). Report in task context once ready(now): `auto in =
+  // scheduler().enter(request.reply());`, log the result, then done().
+  //
+  // A requester whose stream stays full is waited for kWait at most
+  // (CORE-005-04): then ready() returns true anyway and the result is
+  // written best effort (dropped and marked if it still does not fit), so a
+  // console nobody reads never holds up the work or the hardware behind it.
   class ReplyRequest {
    public:
     enum class State : std::uint8_t { idle, armed, reporting };
+
+    // How long a result waits for room on its requester's stream.
+    static constexpr Time kWait = 2'000'000;
 
     State state() const { return state_.load(std::memory_order_acquire); }
 
@@ -127,32 +138,63 @@ namespace tasuki::core {
     // Whether reply is the requester this request already answers.
     bool same(const ReplyTo& reply) const { return reply == reply_; }
 
-    // Accept a request from reply's requester (empty outside a session).
+    // Accept a request from reply's requester (empty outside a session):
+    // when idle, or when armed by that same requester, which moves it on to
+    // the new work. Busy (false) while another requester's work is armed or
+    // any result is still due. Work that completes from an interrupt must
+    // call this and replace its work under one platform guard, so the
+    // completion cannot fall between the check and the replacement.
+    bool accept(const ReplyTo& reply) {
+      const auto current = state();
+      if (current == State::reporting ||
+          (current == State::armed && !same(reply))) {
+        return false;
+      }
+      arm(reply);
+      return true;
+    }
+
+    // Accept a request unconditionally (the caller has checked).
     void arm(const ReplyTo& reply) {
       reply_ = reply;
+      waiting_ = kForever;
       state_.store(State::armed, std::memory_order_release);
     }
 
-    // The work finished: its report is due.
-    void fired() {
+    // The work finished: its report is due. False when nothing was armed
+    // (a stale completion), so the caller schedules no report.
+    bool fired() {
       auto expected = State::armed;
-      state_.compare_exchange_strong(expected, State::reporting,
-                                     std::memory_order_acq_rel);
+      return state_.compare_exchange_strong(expected, State::reporting,
+                                            std::memory_order_acq_rel);
     }
 
     // The result has been reported (or the request abandoned).
     void done() {
       reply_ = {};
+      waiting_ = kForever;
       state_.store(State::idle, std::memory_order_release);
     }
 
-    // Room for that many result lines on the requester's stream, or no one
-    // left to tell (empty or expired): report now.
-    bool ready(std::size_t lines = 1) const { return reply_.ready(lines); }
+    // Room for that many result lines on the requester's stream, no one
+    // left to tell (empty or expired), or kWait has passed since the first
+    // call that found no room: report now. Task context.
+    bool ready(Time now, std::size_t lines = 1) {
+      if (reply_.ready(lines)) {
+        waiting_ = kForever;
+        return true;
+      }
+      if (waiting_ == kForever) {
+        waiting_ = now;
+        return false;
+      }
+      return now - waiting_ >= kWait;
+    }
 
    private:
     std::atomic<State> state_{State::idle};
     ReplyTo reply_{};
+    Time waiting_ = kForever;  // when ready() first found no room
   };
 
 

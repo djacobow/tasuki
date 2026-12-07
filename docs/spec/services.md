@@ -217,11 +217,11 @@ after a newline remain for subsequent commands, partial lines persist between
 invocations, and CRLF may cross chunk boundaries. No additional TCP command
 queue is required.
 
-<a name="svc-003-04" href="#svc-003-04">SVC-003-04</a> Each stream of a `console::Console` has a console session (`core::Session`,
+<a name="svc-003-04" href="#svc-003-04">SVC-003-04</a> Each stream of a `console::Console` is a console port (`core::ConsolePort`,
 [CORE-005-03](../../PROJECT.md#core-005-03)). A console module's `get_line()`
-returns the next complete line (`std::optional<console::InputLine>`) with the
-session of the stream it came from and that stream's current connection; the
-console module enters that session before logging the `> line` record and
+returns the next complete line (`std::optional<console::InputLine>`) with its
+session as `reply_to`: the port of the stream it came from and that stream's
+current connection; the console module enters that session before logging the `> line` record and
 keeps it through dispatch and the command, so the echo and the command's
 replies go to that stream alone ([IO-015-16](io.md#io-015-16)). It takes a
 line only while the stream has room for a whole reply (IO-015-17), and
@@ -233,7 +233,7 @@ name, so a program has one `Console`. Each changes the settings of the session
 it runs in, until that session's stream connects again
 ([IO-015-19](io.md#io-015-19)): `log level LEVEL` (`debug`, `info`,
 `warning`, `error` or `fatal`) sets the lowest diagnostic level its port shows,
-and `log format FORMAT` (`session` or `standard`) its formatter; each replies
+and `log format FORMAT` (`plain` or `timestamped`) its formatter; each replies
 with the new setting, already in effect. Outside a session they fail with
 `invalid_context`.
 

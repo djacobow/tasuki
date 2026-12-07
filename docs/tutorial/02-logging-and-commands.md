@@ -25,7 +25,7 @@ hello world
 
 Lines that aren't a reply to you, such as the startup message, keep the full
 log prefix (timestamp, level and where they came from), so they never look
-like part of an answer. Enter `log format standard` to see every line that
+like part of an answer. Enter `log format timestamped` to see every line that
 way, and `log level warning` to hide the routine ones; both last until the
 program exits ([IO-015-19](../spec/io.md#io-015-19)).
 

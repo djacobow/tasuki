@@ -125,12 +125,13 @@ off to the scheduler; they do not execute module callbacks in interrupt context.
 Scheduled callbacks and event callbacks execute in the scheduler's execution context.
 Shared scheduler state is protected by short platform-provided critical sections.
 
-<a name="core-005-03" href="#core-005-03">CORE-005-03</a> Work may run in a console session (`core::Session`, one per console stream;
+<a name="core-005-03" href="#core-005-03">CORE-005-03</a> Work may run in a console session (one connection on a console port,
+`core::ConsolePort`, one per console stream;
 [SVC-003-04](docs/spec/services.md#svc-003-04)). `scheduler().reply_to()` returns a
-`core::ReplyTo`: the current session and the connection it was captured on.
-It is empty outside a session (initialization, tasks, events, timers, log
+`core::ReplyTo`: the current session's port and the connection it was captured
+on. It is empty outside a session (initialization, tasks, events, timers, log
 delivery) and always empty from an interrupt, and `expired()` once that
-session's connection has changed. A console command line's echo, dispatch and
+port's connection has changed. A console command line's echo, dispatch and
 command run in the line's session; jobs keep their starter's
 ([CORE-014-06](#core-014-06)). `auto in = scheduler().enter(reply)` runs the rest
 of a scope in `reply`'s session and restores the previous one; it is ignored
@@ -139,16 +140,30 @@ from an interrupt. Log calls are routed by session ([CORE-024-18](#core-024-18))
 <a name="core-005-04" href="#core-005-04">CORE-005-04</a> Work a command sets off that reports back later (a timer, a state
 machine, a storage request) keeps a `core::ReplyRequest`
 (`core/schedule/session.hpp`): the requester's handle, captured when the request
-is accepted, and its state, `idle`, `armed` (`arm()`), `reporting` (`fired()`,
-callable from an interrupt) and `idle` again (`done()`). A request that is
-not idle answers a later command with `busy`, except a re-arm from the same
-connection (`same()`), so a later command never takes over an earlier
-caller's reply. The report runs in task context once `ready(lines)`: the
-requester's stream has room for that many lines (`core::Session::kLineBound`
-bytes each), or there is no one left to tell (empty or expired); it then
-enters the handle and logs. `board timer` captures its requester when arming,
-and its timer interrupt only moves the request on; "Timer fired" goes out from
-a task.
+is accepted, and its state, `idle`, `armed`, `reporting` (`fired()`, callable
+from an interrupt, true only when something was armed) and `idle` again
+(`done()`). `accept(reply)` arms it when idle, or when armed by the same
+connection (a re-arm); otherwise the later command gets `busy`, so it never
+takes over an earlier caller's reply, and a module stays busy until its
+result is out, not only while its hardware works. Work that completes from an
+interrupt accepts and replaces that work under one platform guard, and
+schedules a report only when `fired()` returns true. The report runs in task
+context once `ready(now, lines)`: the requester's stream has room for that
+many lines (`core::ConsolePort::kLineBound` bytes each), or there is no one
+left to tell (empty or expired); it then enters the handle and logs. `board
+timer` captures its requester when arming, and its timer interrupt only moves
+the request on; "Timer fired" goes out from a task.
+
+<a name="core-005-05" href="#core-005-05">CORE-005-05</a> A result waits for room on its requester's stream for
+`ReplyRequest::kWait` (2 s) at most: then `ready()` returns true and the
+result is written best effort, dropped and marked if it still does not fit
+([IO-015-16](docs/spec/io.md#io-015-16)). Hardware is released when the work
+finishes, before its result is reported: the SSD1306 frees its I2C bus when
+the panel's transfer ends, and `io scan` and `io reset` free each bus before
+printing its map or result. Work whose steps report as they go (storage, SD
+updates) waits for room at each step, up to the same limit. So a console
+nobody reads never holds a bus, a volume or an update for longer than
+`kWait`.
 
 <a name="cooperative-task-yielding"></a>
 <a name="core-006"></a>

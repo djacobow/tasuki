@@ -5,4 +5,4 @@ devices:
   oled: {compatible: solomon/ssd1306, bus: i2c1 @ 0x3c}
 overlays:
   # The HIL suites read command replies as standard log lines.
-  - set: {node: console, format: standard}
+  - set: {node: console, format: timestamped}

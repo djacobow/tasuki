@@ -1,10 +1,12 @@
 # Console sessions: per-port commands and replies
 
-**Status: proposal, revised after two reviews and follow-up discussion
-(2026-12-06).** Nothing here is built. Once accepted, the behavior moves into the specifications named under
-[Specification changes](#specification-changes), and this document keeps the
-reasoning, the alternatives and the phased plan. [Review
-changes](#review-changes) lists what the first review changed.
+**Status: built (phases 0 to 4, 2026-12-07), revised after a third review
+of the implementation.** The behavior is specified in the documents named
+under [Specification changes](#specification-changes); this document keeps the
+reasoning, the alternatives and the phased plan, and the phase notes record
+where the build departs from the plan. [Review changes](#review-changes) lists
+what each review changed. The one-output build for small boards is
+deferred.
 
 ## Contents
 
@@ -547,7 +549,7 @@ board before the next starts.
      each log call's status (`full`), not from a byte count in `JobTurn`.
    - **Delayed results wait instead of being retained.** A request reports
      only once `ReplyTo::ready(lines)` says the requester's stream has room
-     (`Session::kLineBound` per line), so nothing needs storing: `board timer`
+     (`ConsolePort::kLineBound` per line), so nothing needs storing: `board timer`
      reschedules its report task, storage, SD updates and io scan/reset step
      only when their lines fit, and the loopbacks and SSD1306 hold their
      result. io scan's map goes out a line per step. The SD probe example's
@@ -569,18 +571,21 @@ board before the next starts.
    IO-015-11 is retired.)
 4. **Session settings.** A `log level` command per session (the global
    logger's minimum stays as the floor at enqueue), a command to switch a
-   session's formatter, and the session formatter as the default for
-   sessions (the bench fixtures select the standard log formatter).
+   session's formatter, and a mostly plain formatter as the default for
+   sessions (the bench fixtures select the timestamped log formatter).
 
    Built: `log level` and `log format` (`console::Console`, routed `log`),
-   `core::kSessionFormat` as the default, and the formatter and level held by
-   `core::Session`. Differences from the plan:
+   the plain format (`core::kPlainFormat`, first called the session format)
+   as the default, and the formatter and level held by the console port
+   (`core::ConsolePort`, first called `core::Session`). Differences from the
+   plan:
 
    - **Settings last one connection.** A new connection on the stream (TCP,
      a USB reopen) starts again with the console's format and level info, so
      the next person to connect does not inherit them. The UART's connection
      never changes, so its settings last until reset.
-   - **The format is a console node property.** `format: session|standard`
+   - **The format is a console node property.** `format: plain|timestamped`
+     (first spelled `session|standard`)
      on `tasuki/console`; the generator writes a handles node's properties
      beside its ports (`console_format`), and every bench fixture sets
      `standard` with an overlay. The G0 gained a fixture (`bench-g0b1`,
@@ -715,6 +720,37 @@ Second review (2026-12-06) changed:
 It also noted that the formatter interface cannot add a completion line; that
 claim is replaced by an explicit end-of-command event, added only if needed.
 
+The third review ([2026-12-07](reviews/sessions-2026-12-07.md), of the built
+branch) kept the routing model and changed:
+
+1. Erasing the line shown while a command was typed counts against its reply
+   budget, so a reply within the budget always fits the room seen at
+   admission.
+2. `ReplyRequest::accept()` admits a request, and work that completes from an
+   interrupt accepts and replaces its work under one platform guard; a report
+   is scheduled only when `fired()` moved the request on.
+3. Hardware is released when the work finishes, before its result waits for
+   the requester (the SSD1306's bus, each bus of `io scan` and `io reset`),
+   and a result waits for room `ReplyRequest::kWait` (2 s) at most, then goes
+   out best effort. This replaces "wait instead of retain" without limit
+   (phase 2): an unread console can no longer hold a bus, a volume or an
+   update.
+4. A module stays busy until its result is out, not only while its hardware
+   works (`wire loopback`).
+5. Echo, erase and redraw are written for the input's connection, so a typed
+   line never reaches the next one.
+6. `board stats` shows each port in three rows short enough to arrive whole.
+
+A follow-up pass on those fixes added: the line after an input overrun notice
+waits until a whole reply budget fits again, since the notice takes room;
+a listing left by an ended connection gives way to the port's new session at
+once; and the host tests that check output run only with logging.
+
+It also renamed `core::Session` to `core::ConsolePort` (the object outlives
+connections; a session is one connection on it), `InputLine::session` to
+`reply_to`, `ReplyTo::session` to `port`, and the formats `session|standard`
+to `plain|timestamped`.
+
 ## Open questions
 
-None at present; the next review may raise more.
+None at present.

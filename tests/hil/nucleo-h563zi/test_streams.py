@@ -100,9 +100,9 @@ def test_console_sessions_on_uart_and_tcp(bridged):
         seen = '\n'.join(str(line) for line in board.uart.drain())
         assert '> board version' not in seen and 'Application' not in seen, seen
         # Session settings are the session's own (SVC-003-05): the TCP
-        # session switches to the session format, the UART keeps the
-        # standard log line.
-        sock.sendall(b'log format session\r\nboard version\r\n')
+        # session switches to the plain format, the UART keeps the
+        # timestamped log line.
+        sock.sendall(b'log format plain\r\nboard version\r\n')
         reply = receive_until(sock, b'\r\nApplication', 5)
         assert b'\r\n> board version\r\nApplication' in reply, reply
         board.query(board.uart, 'board version', r'board\.Version\s*: Application')

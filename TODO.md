@@ -171,7 +171,7 @@ Built on the `sessions` branch from the [sessions design](docs/design/sessions.m
 - [x] Phases 0 to 4: renames, session plumbing, session output (each port's
   replies to that port alone, reply budgets, listings, delayed results),
   drop-and-mark diagnostic lines, and per-session `log level` and
-  `log format` with the session format as the default.
+  `log format` with the plain format as the default.
 - [ ] One-output build for small boards (no per-session state), deferred
   until a board needs the RAM
   ([design](docs/design/sessions.md#small-boards-one-output)).
@@ -185,6 +185,23 @@ Built on the `sessions` branch from the [sessions design](docs/design/sessions.m
 - [x] Group H563 console/network/UART/fault/watchdog/OTA tests under tests/hil with shared ownership, factory programming before every selected test, artifacts and JUnit reporting. All 13 HIL cases passed against the published Watcher pin; host 24/24, ASan 24/24, fake 18/18, logging-disabled 25/25, both ARM starters, format and lint passed.
 - [x] Fix Watcher's serial read timeout being treated as EOF; publish 3f5ce6a with two PTY regression cases (37 tests passed, one optional skip), and pin the fix for HIL.
 - [ ] Add a dedicated physical HIL CI runner once its board/probe/network ownership is arranged; ordinary GitHub CI remains hardware-free.
+- [ ] Speed up the full validation run (about 1.5 hours today: host, fake,
+  no-logging and Python suites, the ARM build matrix, then HIL one board at a
+  time, most of it the H755 and H563 suites).
+  - Build: reuse configured build directories and a compiler cache instead of
+    setting each up from scratch, and build the ARM matrix's independent
+    targets in parallel.
+  - Host: run the host, fake and no-logging suites and the Python tests side
+    by side.
+  - HIL: run the boards in parallel. Each board already has its own probe,
+    OpenOCD ports and serial devices; what needs checking first is shared
+    resources (USB hub bandwidth and resets, the bench network and DHCP, the
+    pair fixtures' links between boards, host CPU for flashing and log
+    capture) and per-board build and artifact directories. Until then, HIL
+    runs stay one board at a time.
+  - Within a board: find the slowest cases (factory programming before every
+    test, long bursts, reset waits) and whether some can share one
+    programming.
 
 ## Existing work
 

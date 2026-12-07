@@ -3,4 +3,4 @@
 schema: tasuki-io/1
 overlays:
   # The HIL suite reads command replies as standard log lines.
-  - set: {node: console, format: standard}
+  - set: {node: console, format: timestamped}

@@ -457,7 +457,9 @@ namespace app::gen {
 
   <a name="io-012-17" href="#io-012-17">IO-012-17</a> An I2C provider is a member with `acquire`/`release`, `probe` and `reset`.
   A scan or reset leases every selected bus first, at task time, rolling back
-  on `busy`, so a client's transaction sequence is never interleaved. Clients
+  on `busy`, so a client's transaction sequence is never interleaved, and
+  releases each bus once its probes or reset end, before printing its map or
+  result ([CORE-005-05](../../PROJECT.md#core-005-05)). Clients
   whose operations are single transactions (the expander) take no lease. A
   probe or reset rejected as `busy` by such a transfer is retried on later
   ticks, up to about one second. Output lines are `I2C1 ACK map …`,
@@ -650,16 +652,20 @@ standalone single-UART console for programs without a description;
   whenever a new host connects (IO-015-01, IO-015-02). It has no notion of
   lines or commands.
 - <a name="io-015-22" href="#io-015-22">IO-015-22</a> A **console port** is a port whose stream the description's
-  `console` node consumes (`port0` to `port3`). Only console ports carry
-  commands, replies and the diagnostic log (IO-015-15); every other stream
-  belongs to its own consumer.
-- <a name="io-015-23" href="#io-015-23">IO-015-23</a> A **console session** is one console port's conversation: the
-  connection it is on, the line being typed, where the reply to that line and
-  any work it starts is written (IO-015-16), and the port's settings, its line
-  format and log level (IO-015-19). A new connection on the port starts the
-  session afresh: the partly typed line is discarded, output still due to the
-  previous connection is discarded (IO-015-16), and the settings return to the
-  console's format and level info.
+  `console` node consumes (`port0` to `port3`). It lasts as long as the
+  console (`core::ConsolePort`), through every connection. Only console ports
+  carry commands, replies and the diagnostic log (IO-015-15); every other
+  stream belongs to its own consumer.
+- <a name="io-015-23" href="#io-015-23">IO-015-23</a> A **console session** is one connection's conversation on a console
+  port, named by the port and the connection (`core::ReplyTo`): the line being
+  typed and its echo, where the reply to that line and any work it starts is
+  written (IO-015-16), and the session's settings, its line format and log
+  level (IO-015-19). A new connection on the port is a new session: the partly
+  typed line is discarded, output still due to the previous connection is
+  discarded (IO-015-16), a listing it left gives way to the new session's
+  first one, echo, erase and redraw of a typed line go only to the
+  connection it was typed on, and the settings return to the console's format
+  and level info. A UART's one connection lasts until reset.
 - <a name="io-015-24" href="#io-015-24">IO-015-24</a> The **console** is the one module that serves every session on its
   ports (IO-015-08). It takes a line from each port in turn, runs it from a
   command table shared by all sessions, and sends diagnostic log lines to
@@ -756,9 +762,9 @@ file's ST-LINK UART, named by role whatever its instance), `usb` and
 `tcp1000` (the application's TCP port), each present with its feature. `stm32::UartConsole<Event>` remains
 a standalone UART console for programs without a description.
 
-<a name="io-015-16" href="#io-015-16">IO-015-16</a> **Console sessions.** Each console port has a session
-(`core::Session`, [PROJECT.md CORE-005-03](../../PROJECT.md#core-005-03)), and a
-line typed on that port runs in it: its echo (`> command`), the command, any
+<a name="io-015-16" href="#io-015-16">IO-015-16</a> **Console sessions.** Each console port (`core::ConsolePort`,
+[PROJECT.md CORE-005-03](../../PROJECT.md#core-005-03)) has a session per
+connection (IO-015-23), and a line typed on that port runs in it: its echo (`> command`), the command, any
 job the command starts, and work that reports back through the session's
 handle ([CORE-024](../../PROJECT.md#core-024)). What runs in a session is
 written to that port alone, now, whole and on the connection the line came
@@ -774,8 +780,10 @@ USB providers, 512 on the H503, whose buffers are 1 KiB; 4096 on TCP). A
 session takes its next line only while its port has room for a whole budget,
 so a command that is accepted gets its reply; until then the line stays
 unread in the stream (USB and TCP then pause the sender). A command's
-synchronous output (its echo included) may write at most the budget; the rest
-is dropped, marked and counted ("replies over budget" in `board stats`).
+synchronous output may write at most the budget, counting its echo and, on a
+port that echoes, the erase of the line shown while it was typed (at most 5
+bytes); the rest is dropped, marked and counted ("replies over budget" in
+`board stats`).
 Longer output is a job: reports such as `help` and `board stats` are listings
 ([CORE-014-07](../../PROJECT.md#core-014-07)).
 
@@ -783,25 +791,27 @@ Longer output is a job: reports such as `help` and `board stats` are listings
 without flow control outran its input buffer), the console discards what the
 stream holds and the rest of the line being received, resumes at the next
 whole line, and writes `<< input overrun: N bytes discarded >>` to that port
-once (N counting the dropped and discarded bytes). Commands already accepted
-keep their replies.
+once (N counting the dropped and discarded bytes). The line after the notice
+waits, like any other, until a whole reply budget fits (IO-015-17). Commands
+already accepted keep their replies.
 
 <a name="io-015-19" href="#io-015-19">IO-015-19</a> **Formatters.** Each console session turns records into lines with its
 formatter (`core::LogFormatter`, `lib/core/logging/log_format.hpp`), whose
 `size()` is exactly the length `format()` produces, and filters diagnostic
-lines by its log level (`core::Session::level()`, info by default): a port
+lines by its log level (`core::ConsolePort::level()`, info by default): a port
 shows only the diagnostic lines at or above its session's level, and the
 logger's own minimum still applies first. A session's output is never
 filtered by level, except `D_`, shown only at level debug.
-`core::kSessionFormat`, the default, writes a session line bare (the command
-echo is `> command`) and marks warnings, errors and fatal lines `! `;
-diagnostic lines get the standard log line. `core::kLogFormat` writes the
-standard log line (timestamp, severity, context, message and, for `W_`, `E_`
-and `F_`, the source location) for both; `locations(false)` makes the standard
-format `core::kLogFormatWithoutLocations`. The `console` node's `format`
-property (`session` or `standard`, default `session`) is each session's format
-at every new connection; the generator gives it to the composition as
-`console_format`, and the bench fixtures set it to `standard`
+The `plain` format (`core::kPlainFormat`), the default, writes a session line
+bare (the command echo is `> command`) and marks warnings, errors and fatal
+lines `! `; diagnostic lines get the timestamped log line. The `timestamped`
+format (`core::kLogFormat`) writes the timestamped log line (timestamp,
+severity, context, message and, for `W_`, `E_` and `F_`, the source location)
+for both; `locations(false)` makes it `core::kLogFormatWithoutLocations`. The
+`console` node's `format` property (`plain` or `timestamped`, default `plain`)
+is each session's format at every new connection; the generator gives it to
+the composition as `console_format`, and the bench fixtures set it to
+`timestamped`
 ([TGT-009-06](targets.md#tgt-009-06)). A new connection also starts at level
 info. `log level` and `log format` change one session's settings
 ([SVC-003-05](services.md#svc-003-05)).

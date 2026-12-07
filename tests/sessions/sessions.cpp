@@ -11,6 +11,8 @@
 #include "console/console.hpp"
 #include "core/logging/log_format.hpp"
 #include "core/schedule/application.hpp"
+#include "drivers/adapters/line_loopback.hpp"
+#include "drivers/adapters/ssd1306.hpp"
 #include "io_streams/fake_stream.hpp"
 #include "support.hpp"
 
@@ -35,7 +37,11 @@ namespace {
           TASUKI_COMMAND(Probe, Many, "many", "Reply with many lines"),
           TASUKI_COMMAND(Probe, Count, "count", "List numbered lines"),
           TASUKI_COMMAND(Probe, Split, "split",
-                         "Reply in two lines, with between in the middle")};
+                         "Reply in two lines, with between in the middle"),
+          TASUKI_COMMAND(Probe, Stats, "stats",
+                         "List stats() as `board stats` does"),
+          TASUKI_COMMAND(Probe, Fill, "fill",
+                         "Reply with three 60-byte lines")};
     }
 
     static constexpr auto tasks() {
@@ -92,6 +98,27 @@ namespace {
       return this->scheduler().list<&Probe::CountReport>(*this, 12);
     }
 
+    core::Status Fill(core::CommandArguments) {
+      for (int line = 0; line < 3; ++line) {
+        I_("{}",
+           std::string_view{
+               "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"});
+      }
+      return core::Status::ok;
+    }
+
+    core::Status Stats(core::CommandArguments) {
+      return this->scheduler().list<&Probe::StatsReport>(*this, 0);
+    }
+
+    void StatsReport(std::uint32_t) {
+      if (stats) {
+        stats(this->scheduler());
+      }
+    }
+
+    std::function<void(core::SchedulerInterface<test::Event>&)> stats;
+
     void CountReport(std::uint32_t lines) {
       for (std::uint32_t line = 0; line < lines; ++line) {
         I_("count {}", line);
@@ -138,22 +165,30 @@ namespace {
 
     core::Status Late(core::CommandArguments) { return Arm(40ms); }
 
+    // As platform/stm32/boards/board.hpp's `board timer`, without the guard
+    // (the fake platform fires timers only between tasks).
     core::Status Arm(std::chrono::microseconds delay) {
-      const auto reply = this->scheduler().reply_to();
-      if (request.reporting() || (request.armed() && !request.same(reply))) {
+      if (!request.accept(this->scheduler().reply_to())) {
         return core::Status::busy;
       }
-      request.arm(reply);
-      return this->template timer<&Alarm::Fired>(delay);
+      const auto status = this->template timer<&Alarm::Fired>(delay);
+      if (status != core::Status::ok) {
+        request.done();
+      }
+      return status;
     }
 
     void Fired() {  // interrupt context
-      request.fired();
-      (void)this->scheduler().template schedule<&Alarm::Report>(*this, 0us);
+      if (request.fired()) {
+        (void)this->scheduler().template schedule<&Alarm::Report>(*this, 0us);
+      }
     }
 
     void Report() {
-      if (!request.ready()) {
+      if (!request.reporting()) {
+        return;
+      }
+      if (!request.ready(this->scheduler().now())) {
         (void)this->scheduler().template schedule<&Alarm::Report>(*this, 1ms);
         return;
       }
@@ -161,9 +196,11 @@ namespace {
         auto in = this->scheduler().enter(request.reply());
         I_("Timer fired");
       }
+      ++reports;
       request.done();
     }
 
+    std::size_t reports = 0;
     core::ReplyRequest request;
   };
 
@@ -206,7 +243,7 @@ namespace {
     // echo: whether stream a echoes typed input, as a terminal's port does;
     // format: the sessions' line format.
     explicit Bench(bool echo = false, tasuki::console::Format format =
-                                          tasuki::console::Format::session)
+                                          tasuki::console::Format::plain)
         : echo_a(echo), format(format) {}
 
     bool echo_a;
@@ -229,7 +266,7 @@ namespace {
             logger, core::CommandSourceList{console.command_source()});
 
     core::ReplyTo SessionOf(std::size_t index, const FakeStream& stream) {
-      return {&console.session(index), stream.connection};
+      return {&console.port(index), stream.connection};
     }
 
     void Run(std::vector<std::function<void()>> actions) {
@@ -239,7 +276,7 @@ namespace {
   };
 
   // The messages of an output's log lines, in order, without the log prefix
-  // (and location), the session format's "! " or line end; other text
+  // (and location), the plain format's "! " or line end; other text
   // (markers) as it is.
   std::vector<std::string> Messages(const std::string& output) {
     std::vector<std::string> messages;
@@ -281,7 +318,7 @@ namespace {
     return lines;
   }
 
-  // Whether a line is a standard log line (it starts with the timestamp).
+  // Whether a line is a timestamped log line (it starts with the timestamp).
   bool Prefixed(const std::string& line) {
     return line.starts_with("[000:") && line.find("] ") == 17;
   }
@@ -347,7 +384,7 @@ TEST_CASE("a reply handle expires when its stream reconnects") {
                CHECK_FALSE(reply.expired());
                bench.a.reconnect();
                CHECK(reply.expired());
-               CHECK(reply.session->connection() == bench.a.connection);
+               CHECK(reply.port->connection() == bench.a.connection);
              }});
 }
 
@@ -481,8 +518,8 @@ TEST_CASE("a session takes its next line only once a whole reply fits") {
 }
 
 TEST_CASE("a session's listing ends when its connection does") {
-  // Standard lines (about 60 bytes), so the listing outgrows the room.
-  Bench bench(false, tasuki::console::Format::standard);
+  // Timestamped lines (about 60 bytes), so the listing outgrows the room.
+  Bench bench(false, tasuki::console::Format::timestamped);
   bench.Run({{},
              [&] {
                bench.a.capacity = 260;
@@ -654,7 +691,7 @@ TEST_CASE("a delayed result waits for room and arrives once") {
 }
 
 TEST_CASE(
-    "the session format: the command marked, its reply bare, its errors "
+    "the plain format: the command marked, its reply bare, its errors "
     "marked, diagnostic lines prefixed") {
   Bench bench;
   bench.a.type("probe say\nprobe warn\n");
@@ -670,13 +707,14 @@ TEST_CASE(
 
 TEST_CASE("log format changes one session's format until it reconnects") {
   Bench bench;
-  bench.a.type("log format standard\nprobe say\n");
+  bench.a.type("log format timestamped\nprobe say\n");
   bench.b.type("probe say\n");
   bench.Run({{},
              {},
              {},
              [&] {
-               CHECK(Prefixed(LineOf(bench.a.output, "Log format standard")));
+               CHECK(
+                   Prefixed(LineOf(bench.a.output, "Log format timestamped")));
                CHECK(Prefixed(LineOf(bench.a.output, "said once")));
                CHECK(Count(Lines(bench.b.output), "said once") == 1);  // bare
                bench.a.reconnect();
@@ -703,7 +741,7 @@ TEST_CASE(
              {},
              {},
              [&] {
-               CHECK(bench.console.session(0).level() == core::Level::error);
+               CHECK(bench.console.port(0).level() == core::Level::error);
                CHECK(Count(Lines(bench.a.output), "Log level error") == 1);
                CHECK(Count(Lines(bench.a.output), "said once") == 1);
                bench.console.output(warning);
@@ -719,7 +757,7 @@ TEST_CASE(
              [&] {
                // A new connection starts at info.
                bench.console.output(warning);  // after the connection check
-               CHECK(bench.console.session(0).level() == core::Level::info);
+               CHECK(bench.console.port(0).level() == core::Level::info);
                CHECK(Count(Messages(bench.a.output), "a diagnostic warning") ==
                      1);
              }});
@@ -730,7 +768,7 @@ TEST_CASE("log commands outside a session are refused") {
   bench.Run({{}, [&] {
                CHECK(bench.console.command_source().dispatch(
                          "log level debug") == core::Status::invalid_context);
-               CHECK(bench.console.session(0).level() == core::Level::info);
+               CHECK(bench.console.port(0).level() == core::Level::info);
              }});
 }
 #endif
@@ -743,7 +781,7 @@ TEST_CASE("each formatter's size is the length of what it formats") {
   located.location = {"careful.cpp", 1234};
   for (const auto* formatter :
        {&core::kLogFormat, &core::kLogFormatWithoutLocations,
-        &core::kSessionFormat}) {
+        &core::kPlainFormat}) {
     for (const auto& record : {plain, located}) {
       for (const auto kind :
            {core::LineKind::reply, core::LineKind::diagnostic}) {
@@ -757,7 +795,7 @@ TEST_CASE("each formatter's size is the length of what it formats") {
       }
     }
   }
-  // The standard format is the log line as it has always been.
+  // The timestamped format is the log line as it has always been.
   core::LogScratch scratch;
   std::string text;
   for (const auto piece :
@@ -768,20 +806,20 @@ TEST_CASE("each formatter's size is the length of what it formats") {
   CHECK(text ==
         "[000:01:02:03.004] W board.Version         : Application 0.1"
         " (careful.cpp:1234)\r\n");
-  // The session format: a reply bare, its warnings marked; diagnostic
-  // lines standard.
-  auto session = [](const core::LogRecord& record, core::LineKind kind) {
+  // The plain format: a reply bare, its warnings marked; diagnostic
+  // lines timestamped.
+  auto formatted = [](const core::LogRecord& record, core::LineKind kind) {
     core::LogScratch scratch;
     std::string line;
     for (const auto piece :
-         core::kSessionFormat.format(record, kind, scratch).view()) {
+         core::kPlainFormat.format(record, kind, scratch).view()) {
       line += piece;
     }
     return line;
   };
-  CHECK(session(plain, core::LineKind::reply) == "Application 0.1\r\n");
-  CHECK(session(located, core::LineKind::reply) == "! Application 0.1\r\n");
-  CHECK(session(located, core::LineKind::diagnostic) == text);
+  CHECK(formatted(plain, core::LineKind::reply) == "Application 0.1\r\n");
+  CHECK(formatted(located, core::LineKind::reply) == "! Application 0.1\r\n");
+  CHECK(formatted(located, core::LineKind::diagnostic) == text);
 }
 
 namespace {
@@ -789,7 +827,7 @@ namespace {
   // format, as tools/tasuki_io/gen_cpp.py emits them.
   struct DescribedIo {
     std::array<tasuki::io::stream::Stream, 2> console_ports;
-    static constexpr auto console_format = std::string_view{"standard"};
+    static constexpr auto console_format = std::string_view{"timestamped"};
   };
 }  // namespace
 
@@ -804,6 +842,354 @@ TEST_CASE("a described console takes its ports and format from the Io") {
       std::is_same_v<decltype(console),
                      tasuki::console::Console<test::Event, test::Fake, 2>>);
   (void)console.get_line();  // a new connection applies the format
-  CHECK(&console.session(0).formatter() == &core::kLogFormat);
-  CHECK(&console.session(1).formatter() == &core::kLogFormat);
+  CHECK(&console.port(0).formatter() == &core::kLogFormat);
+  CHECK(&console.port(1).formatter() == &core::kLogFormat);
 }
+
+#if TASUKI_LOGGING
+// The rest check what reaches each port; without logging nothing does.
+
+// IO-015-16, IO-015-17: `board stats` shows each port's transport and reply
+// counters in rows short enough to arrive whole, even at their widest.
+TEST_CASE("console statistics rows keep every counter at its widest") {
+  Bench bench;
+  bench.a.counters.rx_bytes = 18446744073709551615u;
+  bench.a.counters.tx_bytes = 10000000000000000000u;  // grows as it writes
+  bench.a.counters.tx_dropped = 4294966295u;  // grows if a write is refused
+  bench.a.counters.line_errors = 4294967295u;
+  bench.probe.stats = [&](core::SchedulerInterface<test::Event>& scheduler) {
+    bench.console.log_statistics(scheduler);
+  };
+  bench.a.type("probe stats\n");
+  bench.Run({nullptr, nullptr, nullptr, nullptr, nullptr, nullptr});
+  const auto lines = Lines(bench.a.output);
+  auto row = [&](std::string_view start) {
+    for (const auto& line : lines) {
+      if (line.starts_with(start)) {
+        return line;
+      }
+    }
+    return std::string{};
+  };
+  const auto transport = row("console port0: rx ");
+  CHECK(transport.starts_with("console port0: rx 18446744073709551615 tx 1"));
+  // (The fake stream counts dropped input bytes in its own ring.)
+  CHECK(transport.ends_with(" bytes, 0 dropped input bytes"));
+  const auto writes = row("console port0: 42");
+  CHECK(
+      writes.ends_with(" dropped writes, 4294967295 line errors, 0 log lines"
+                       " dropped"));
+  CHECK(row("console port0: 0 replies") ==
+        "console port0: 0 replies over budget, 0 replies discarded");
+  CHECK(row("console port1: 0 replies") ==
+        "console port1: 0 replies over budget, 0 replies discarded");
+}
+
+namespace {
+  // Two pins joined by a wire: an input reads the other pin while that one
+  // drives, otherwise its pull-up.
+  struct Wire {
+    static inline std::array<tasuki::io::gpio::Level, 2> latch{};
+    static inline std::array<bool, 2> driving{};
+
+    template <std::size_t I>
+    struct Pin {
+      static void Set(tasuki::io::gpio::Level level) { latch[I] = level; }
+
+      static tasuki::io::gpio::Level Get() {
+        if (driving[I]) {
+          return latch[I];
+        }
+        return driving[1 - I] ? latch[1 - I] : tasuki::io::gpio::Level::high;
+      }
+
+      static tasuki::hal::Status Configure(tasuki::io::gpio::Mode mode) {
+        driving[I] = mode == tasuki::io::gpio::Mode::output ||
+                     mode == tasuki::io::gpio::Mode::open_drain;
+        return tasuki::hal::Status::ok;
+      }
+
+      static constexpr tasuki::io::gpio::Line::Operations kOps{Set, Get,
+                                                               Configure};
+    };
+  };
+
+  // An I2C bus with one lease and transfers that finish when Complete()
+  // is called (as tests/ssd1306 does).
+  struct DisplayBus {
+    std::span<const tasuki::hal::i2c::Action> pending;
+    tasuki::hal::i2c::Callback callback;
+    bool leased = false;
+
+    bool acquire() {
+      if (leased) {
+        return false;
+      }
+      leased = true;
+      return true;
+    }
+
+    void release() { leased = false; }
+
+    static const tasuki::hal::i2c::Device::Operations& Operations() {
+      static constexpr tasuki::hal::i2c::Device::Operations operations{
+          [](void* p, std::size_t,
+             std::span<const tasuki::hal::i2c::Action> actions,
+             tasuki::hal::i2c::Callback callback,
+             std::optional<tasuki::hal::Duration>) {
+            auto& bus = *static_cast<DisplayBus*>(p);
+            bus.pending = actions;
+            bus.callback = callback;
+            return tasuki::hal::Status::ok;
+          },
+          [](void*, std::size_t) { return tasuki::hal::Statistics{}; },
+          [](void*, std::size_t) {}};
+      return operations;
+    }
+
+    void Complete() {
+      if (!pending.empty()) {
+        const auto actions = pending;
+        pending = {};
+        callback({tasuki::hal::Status::ok, 1u, actions});
+      }
+    }
+
+    tasuki::hal::i2c::Device device{this, 0, &Operations()};
+  };
+
+  // Two console ports and one device module, run by a script.
+  template <typename Device>
+  struct DeviceBench {
+    template <typename... Args>
+    explicit DeviceBench(Args&&... args) : device(args...) {}
+
+    test::Fake platform;
+    QuietStream a, b;
+    tasuki::console::Console<test::Event, test::Fake, 2> console{
+        platform, {a.stream(), b.stream()}};
+    Device device;
+    Script script;
+    decltype(core::make_logger(
+        platform, core::SubscriberList{console.subscriber()})) logger{
+        platform, core::SubscriberList{console.subscriber()}};
+    decltype(core::make_application<test::Event>(
+        platform, core::ModuleList{&console, &device, &script}, logger,
+        core::CommandSourceList{console.command_source()})) app =
+        core::make_application<test::Event>(
+            platform, core::ModuleList{&console, &device, &script}, logger,
+            core::CommandSourceList{console.command_source()});
+
+    void Run(std::vector<std::function<void()>> actions) {
+      script.actions = std::move(actions);
+      REQUIRE(app.run() == core::Status::ok);
+    }
+  };
+}  // namespace
+
+// CORE-005-04: a second caller is busy until the first caller's result is
+// out, even after the pins have finished.
+TEST_CASE("a wire loopback's result cannot be taken over before it is out") {
+  tasuki::drivers::LineLoopback loopback{
+      tasuki::io::gpio::Line{&Wire::Pin<0>::kOps},
+      tasuki::io::gpio::Line{&Wire::Pin<1>::kOps}};
+  REQUIRE(loopback.init() == tasuki::hal::Status::ok);
+  DeviceBench<tasuki::drivers::WireModule<test::Event>> bench(loopback);
+  auto finish = [&] {
+    for (int step = 0; step < 20 && loopback.busy(); ++step) {
+      loopback.tick(0);
+    }
+  };
+  bench.a.type("wire loopback\n");
+  bench.Run(
+      {{},
+       [&] {
+         bench.a.capacity = bench.a.output.size();  // A reads nothing
+         finish();
+         REQUIRE_FALSE(loopback.busy());
+         bench.b.type("wire loopback\n");
+       },
+       {},
+       [&] {
+         CHECK(bench.b.output.find("status busy") != std::string::npos);
+         bench.a.capacity = 4096;
+       },
+       {},
+       {},
+       [&] {
+         CHECK(Count(Messages(bench.a.output), "wire loopback: pass") == 1);
+         CHECK(Count(Messages(bench.b.output), "wire loopback: pass") == 0);
+       }});
+}
+
+// CORE-005-04: the display frees its bus when the panel finishes, while its
+// result waits for a requester who is not reading.
+TEST_CASE("a display result waiting for its requester holds no bus") {
+  DisplayBus bus;
+  DeviceBench<tasuki::drivers::Ssd1306Module<DisplayBus, test::Event>> bench(
+      bus, bus.device);
+  bench.a.type("display init\n");
+  std::vector<std::function<void()>> steps{
+      {}, [&] { bench.a.capacity = bench.a.output.size(); }};
+  for (int step = 0; step < 30; ++step) {
+    steps.push_back([&] { bus.Complete(); });
+  }
+  steps.push_back([&] {
+    CHECK_FALSE(bus.leased);  // another client may take the bus
+    CHECK(Count(Messages(bench.a.output), "SSD1306 update complete") == 0);
+    bench.b.type("display clear\n");
+  });
+  steps.push_back({});
+  steps.push_back([&] {
+    CHECK(bench.b.output.find("status busy") != std::string::npos);
+    bench.a.capacity = 4096;
+  });
+  steps.push_back({});
+  steps.push_back([&] {
+    CHECK(Count(Messages(bench.a.output), "SSD1306 update complete") == 1);
+  });
+  bench.Run(std::move(steps));
+}
+
+// CORE-005-04: a requester whose stream stays full is waited for
+// ReplyRequest::kWait at most; the result is then dropped and marked.
+TEST_CASE("a delayed result waits for an unread stream only so long") {
+  Bench bench;
+  bench.a.type("alarm late\n");
+  std::vector<std::function<void()>> steps{
+      {}, [&] { bench.a.capacity = bench.a.output.size(); }};
+  steps.resize(steps.size() + 950);  // 1.9 s, the wait starting at 40 ms
+  steps.push_back([&] { CHECK(bench.alarm.request.reporting()); });
+  steps.resize(steps.size() + 100);  // past 2 s
+  steps.push_back([&] {
+    CHECK(bench.alarm.request.idle());
+    CHECK(bench.alarm.reports == 1);
+    CHECK(Count(Messages(bench.a.output), "Timer fired") == 0);
+    bench.a.capacity = 4096;
+  });
+  steps.resize(steps.size() + 2);
+  steps.push_back([&] {
+    CHECK(bench.a.output.find("bytes dropped >>") != std::string::npos);
+  });
+  bench.Run(std::move(steps));
+}
+
+// CORE-005-04: a completion with nothing armed schedules no report, and a
+// same-connection re-arm while the result is due is busy: one result.
+TEST_CASE("a stale timer completion reports nothing") {
+  Bench bench;
+  auto& scheduler = bench.app.scheduler();
+  bench.a.type("alarm late\n");
+  std::vector<std::function<void()>> steps{
+      {}, [&] {
+        bench.a.capacity = bench.a.output.size();  // hold the report back
+        bench.alarm.Fired();                       // expiry, early
+        REQUIRE(bench.alarm.request.reporting());
+        auto in = scheduler.enter(bench.SessionOf(0, bench.a));
+        CHECK(bench.alarm.Arm(40ms) == core::Status::busy);
+        bench.a.capacity = 4096;
+      }};
+  steps.resize(steps.size() + 30);  // past the real 40 ms expiry
+  steps.push_back([&] {
+    CHECK(bench.alarm.reports == 1);
+    CHECK(Count(Messages(bench.a.output), "Timer fired") == 1);
+    CHECK(bench.alarm.request.idle());
+    CHECK_FALSE(bench.alarm.request.fired());  // nothing armed: no report
+  });
+  bench.Run(std::move(steps));
+}
+
+// IO-015-17: erasing the line shown while it was typed counts against the
+// reply's budget, so a reply that fits the budget never meets a full port;
+// one exactly the budget is over it by the erase, and counted so.
+TEST_CASE("the erase of a shown line counts against the reply budget") {
+  Bench bench(true);  // stream a echoes, as a terminal's port does
+  bench.a.type("probe fi");
+  bench.Run({{},
+             [&] {
+               // Room for exactly one budget (200 bytes) below the shown
+               // line: the echo (14 bytes) and three 62-byte lines fill it.
+               bench.a.capacity = bench.a.output.size() + 200;
+               bench.a.type("ll\n");
+             },
+             {},
+             [&] {
+               CHECK(bench.console.replies_over_budget(0) == 1);
+               CHECK(bench.a.counters.tx_dropped == 0);  // no write refused
+             }});
+}
+
+// IO-015-23: a connection that changes in the middle of output gets none of
+// the previous connection's partly typed line.
+TEST_CASE("a redraw never carries a typed line to the next connection") {
+  Bench bench(true);  // stream a echoes, as a terminal's port does
+  bench.a.type("probe sa");
+  bench.Run(
+      {{},
+       [&] {
+         REQUIRE(bench.a.output.find("probe sa") != std::string::npos);
+         bench.a.before_write = [&] {
+           bench.a.reconnect();  // a USB reset during the next write
+           bench.a.output.clear();
+         };
+         bench.b.type("probe warn\n");  // a line for every port
+       },
+       {},
+       [&] { CHECK(bench.a.output.find("probe sa") == std::string::npos); }});
+}
+
+// IO-015-23: a new connection's listing does not wait for the previous
+// connection's listing to notice that its connection has ended.
+TEST_CASE("a new connection's listing takes over one left by the last") {
+  Bench bench(false, tasuki::console::Format::timestamped);
+  bench.Run({{},
+             [&] {
+               bench.a.capacity = 260;
+               bench.a.type("probe count\n");
+             },
+             {},
+             [&] {
+               REQUIRE(Count(Messages(bench.a.output), "count 11") == 0);
+               bench.a.reconnect();
+               bench.a.output.clear();
+               bench.a.capacity = 8192;
+               // The new session lists before the old listing steps again.
+               auto in =
+                   bench.app.scheduler().enter(bench.SessionOf(0, bench.a));
+               CHECK(bench.probe.Count({}) == core::Status::ok);
+             },
+             {},
+             {},
+             {},
+             [&] {
+               const auto a = Messages(bench.a.output);
+               CHECK(Count(a, "count 0") == 1);
+               CHECK(Count(a, "count 11") == 1);
+             }});
+}
+
+// IO-015-17: the input overrun notice takes room, so the line after it
+// waits until a whole reply fits again.
+TEST_CASE("the line after an input overrun waits for a whole reply's room") {
+  Bench bench;
+  const std::string row(60, 'x');
+  bench.Run({{},
+             [&] {
+               bench.a.capacity = bench.a.output.size() + 200;  // one budget
+               bench.a.type(std::string(70, 'x'));  // 6 bytes dropped
+             },
+             [&] { bench.a.type("tail\nprobe fill\n"); },
+             {},
+             [&] {
+               CHECK(bench.a.output.find("input overrun") != std::string::npos);
+               CHECK(bench.a.output.find("> probe fill") == std::string::npos);
+               bench.a.capacity = 4096;
+             },
+             {},
+             {},
+             [&] {
+               CHECK(Count(Messages(bench.a.output), row) == 3);
+               CHECK(bench.a.output.find("dropped >>") == std::string::npos);
+             }});
+}
+#endif  // TASUKI_LOGGING

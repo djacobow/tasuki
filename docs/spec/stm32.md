@@ -167,8 +167,11 @@ maximum-length bursts; sustained input still requires pacing. H563 uses GPDMA1 C
 DMA1 Stream 0 and AXI SRAM. Full buffers drop whole output frames and expose
 counters. Both use internal HSI, TIM2 at 1 MHz, and shallow WFI sleep.
 The STM32 console example's `board` module includes `board timer <microseconds>`: a positive
-unsigned decimal delay starts a one-shot Tasuki timer; its interrupt-time callback
-logs `Timer fired` for deferred delivery. Reissuing replaces the pending timer.
+unsigned decimal delay starts a one-shot Tasuki timer, and `Timer fired` goes
+to the session that started it, from a task. Who may start or re-arm it, and
+when its result is delivered, follow
+[CORE-005-04](../../PROJECT.md#core-005-04) and
+[CORE-005-05](../../PROJECT.md#core-005-05).
 
 <a name="stm32-004-02" href="#stm32-004-02">STM32-004-02</a> H563 LEDs are PB0/PF4/PG4; H755 LEDs are PB0/PE1/PB14. Both read PC13.
 H563's CPU runs at nominal 250 MHz, H755 M7 at 400 MHz. H563 hardware checks

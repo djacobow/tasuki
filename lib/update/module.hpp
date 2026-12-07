@@ -160,14 +160,15 @@ namespace tasuki::update {
 
     // The SD worker reports to whoever prepared or installed it: progress
     // best effort, and a step runs only once its stream has room for the
-    // two lines it may log, so a phase's result is never lost to a full
-    // output.
+    // two lines it may log, so a phase's result is not lost to a full
+    // output; after core::ReplyRequest::kWait without room it carries on
+    // and writes best effort, so an unread console cannot hold the update.
     void FilePoll() {
       if constexpr (Files) {
         if (!file_.busy()) {
           return;
         }
-        if (!file_request_.ready(2)) {
+        if (!file_request_.ready(this->scheduler().now(), 2)) {
           (void)this->template schedule<&Module::FilePoll>(
               std::chrono::milliseconds{1});
           return;

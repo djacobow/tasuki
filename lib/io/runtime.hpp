@@ -371,10 +371,13 @@ namespace tasuki::io {
       }
       // The bus tools report to whoever asked, a step at a time once the
       // requester's stream has room for what a step logs (at most two
-      // lines), so the result is never lost to a full output.
+      // lines), so the result is not lost to a full output. Each bus is
+      // released once its probing or reset ends, before its map prints, and
+      // after core::ReplyRequest::kWait without room the steps carry on best
+      // effort, so an unread console cannot hold a bus.
       if (tools_request_.idle()) {
         tools_.tick(*this);
-      } else if (tools_request_.ready(2)) {
+      } else if (tools_request_.ready(this->scheduler().now(), 2)) {
         auto in = this->scheduler().enter(tools_request_.reply());
         tools_.tick(*this);
       }
@@ -737,6 +740,7 @@ namespace tasuki::io {
         }
       }
       selected_ = selected;
+      held_ = selected;
       reset_requested_ = reset;
       requested_ = true;
       tools_request_.arm(this->scheduler().reply_to());
@@ -771,9 +775,11 @@ namespace tasuki::io {
                 self.map_[self.address_] = '*';
               }
               if (!error && ++self.address_ == 0x78) {
+                self.ReleaseBus(self.bus_);
                 self.map_line_ = 0;
                 ns = State::printing;  // the map, a line per step
               } else if (error) {
+                self.ReleaseBus(self.bus_);
                 self.bus_ = self.Next(self.bus_ + 1);
                 if (self.bus_ == kCount) {
                   self.Finish();
@@ -792,6 +798,7 @@ namespace tasuki::io {
                 self.BeginBus();
                 break;
               }
+              self.ReleaseBus(self.bus_);
               self.ReportReset();
               self.bus_ = self.Next(self.bus_ + 1);
               if (self.bus_ == kCount) {
@@ -906,11 +913,17 @@ namespace tasuki::io {
       }
     }
 
+    // Releases a bus the request still holds.
+    void ReleaseBus(std::size_t index) {
+      if (index < kCount && held_[index]) {
+        VisitBus(index, [](auto& node) { node.release(); });
+        held_[index] = false;
+      }
+    }
+
     void Finish() {
       for (std::size_t index = 0; index < kCount; ++index) {
-        if (selected_[index]) {
-          VisitBus(index, [](auto& node) { node.release(); });
-        }
+        ReleaseBus(index);
       }
       requested_ = false;
       I_("I2C {} complete", reset_requested_ ? "reset" : "scan");
@@ -987,6 +1000,7 @@ namespace tasuki::io {
     // Bus tools state (scan/reset); the state machine is the only transition.
     Tools tools_;
     std::array<bool, kCount> selected_{};
+    std::array<bool, kCount> held_{};  // selected buses not yet released
     std::array<char, 128> map_{};
     std::size_t map_line_ = 0;          // the next map line to print
     core::ReplyRequest tools_request_;  // who asked for the scan or reset

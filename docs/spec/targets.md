@@ -307,7 +307,7 @@ devices:
 | <a name="tgt-009-05" href="#tgt-009-05">TGT-009-05</a> | `bench-g0b1` | Nothing attached |
 
 <a name="tgt-009-06" href="#tgt-009-06">TGT-009-06</a> Every fixture sets the
-app's `console` node's `format` to `standard`
+app's `console` node's `format` to `timestamped`
 ([IO-015-19](io.md#io-015-19)), the line format the HIL suites read, so an app
 built with a fixture has a `console` node.
 

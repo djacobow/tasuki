@@ -4,9 +4,10 @@ bursts far beyond its receive ring. Shared by every board with USB."""
 
 def port1_counters(board, usb):
     """USB console (port1) rx bytes and dropped input bytes from board stats."""
-    match = board.query(usb, 'board stats', r'console port1: rx (\d+) tx \d+ bytes, '
-                        r'(\d+) dropped input bytes, (\d+) dropped writes, (\d+) line errors')
-    assert match.group(3, 4) == ('0', '0'), match[0]
+    match = board.query(usb, 'board stats',
+                        r'console port1: rx (\d+) tx \d+ bytes, (\d+) dropped input bytes')
+    errors = usb.watch_for(r'console port1: (\d+) dropped writes, (\d+) line errors')
+    assert errors.group(1, 2) == ('0', '0'), errors[0]
     return int(match[1]), int(match[2])
 
 

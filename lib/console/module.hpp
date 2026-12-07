@@ -56,7 +56,7 @@ namespace tasuki::console {
       // The line's echo, dispatch and command run in the session it came
       // from (docs/design/sessions.md).
       {
-        auto in = this->scheduler().enter(input->session);
+        auto in = this->scheduler().enter(input->reply_to);
         if (input->line.size) {
           I_("> {}", input->line.view());
         }

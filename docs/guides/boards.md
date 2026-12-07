@@ -224,7 +224,7 @@ board button
 board stats
 board timer 1000000
 log level warning
-log format standard
+log format timestamped
 board reset
 ```
 
@@ -232,13 +232,13 @@ board reset
 unsigned decimal delay. Its interrupt-time callback schedules a task, which
 answers `Timer fired` on the port that started the timer. Issuing the command
 again from the same port moves the pending timer; another port gets `busy`
-until it has fired. Invalid, zero, or overflowing arguments are
+until its `Timer fired` is out. Invalid, zero, or overflowing arguments are
 rejected. This command is shared by the H755 and H563 console builds.
 
 `log level` and `log format` change only the port you type them on, until it
 reconnects: the lowest level of log line it shows (`debug` to `fatal`; your
-own replies always show), and whether replies come bare (`session`, the
-default) or as full log lines (`standard`). See
+own replies always show), and whether replies come bare (`plain`, the
+default) or as full log lines (`timestamped`). See
 [SVC-003-05](../spec/services.md#svc-003-05).
 
 `board version` prints the application major/minor/build, Git commit and dirty
@@ -278,10 +278,12 @@ The driver cleans transmitted cache lines if D-cache is enabled. DMA and AXI SRA
 clocks remain enabled during shallow sleep. RX still uses one-byte interrupts.
 Output never waits for space: a complete display/log frame (up to 768 bytes) is
 dropped if it cannot fit. Transfer errors discard queued output with uncertain
-progress. `board stats` reports each console port's received and sent bytes,
-dropped input bytes, dropped writes, line errors, and log lines dropped for
-lack of room (what a port does then is its `overflow` policy,
-[IO-015-03](../spec/io.md#io-015-03)).
+progress. `board stats` reports three rows per console port: received and
+sent bytes and dropped input bytes; dropped writes, line errors and log lines
+dropped for lack of room (what a port does then is its `overflow` policy,
+[IO-015-03](../spec/io.md#io-015-03)); and replies over budget and replies
+discarded ([IO-015-16](../spec/io.md#io-015-16),
+[IO-015-17](../spec/io.md#io-015-17)).
 Both boards leave HAL's half-transfer interrupt enabled. Do not disable it by
 rewriting the DMA control register after starting a transfer: hardware can clear
 `EN` between the read and write, and the stale write can restart an exhausted

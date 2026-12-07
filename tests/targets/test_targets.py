@@ -162,7 +162,7 @@ class Fixtures(unittest.TestCase):
                 if name.startswith("pair-"):
                     self.assertIn(f"include: [bench-{name[5:]}.io.yaml]", text)
                 else:
-                    self.assertIn("- set: {node: console, format: standard}", text)
+                    self.assertIn("- set: {node: console, format: timestamped}", text)
 
     def test_resolution(self):
         result = targets.resolve(LOADED, "stm32", "nucleo-h563zi", ["uart"], False,

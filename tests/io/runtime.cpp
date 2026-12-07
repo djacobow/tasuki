@@ -229,6 +229,30 @@ TEST_CASE("io scan maps every I2C bus, or one by path") {
 #endif
 }
 
+// IO-012-17: a bus is free again once its probes end, before its map is
+// printed, so a requester slow to read the map holds no bus.
+TEST_CASE("io scan releases each bus before printing its map") {
+  test::Fake platform;
+  test::NamedBus first{"I2C1"}, second{"I2C4"};
+  io::Runtime<test::Event, test::Fake, test::NamedBus, test::NamedBus> runtime{
+      "io", kBuses, {}, platform, first, second};
+  auto scheduler =
+      core::make_scheduler<test::Event>(platform, core::ModuleList{&runtime});
+  REQUIRE(scheduler.init() == core::Status::ok);
+  REQUIRE(runtime.Scan(std::nullopt) == core::Status::ok);
+  for (int tick = 0; tick < 200 && first.probes < 112; ++tick) {
+    runtime.Tick();
+  }
+  REQUIRE(first.probes == 112);
+  runtime.Tick();  // the last probe's result: on to the map
+  CHECK_FALSE(first.leased);
+  CHECK(second.leased);
+  CHECK(second.probes == 0);
+  Ticks(runtime, 135);
+  CHECK_FALSE(second.leased);
+  CHECK(second.probes == 112);
+}
+
 TEST_CASE("io stats marks counters beyond 32 bits") {
   test::Fake platform;
   test::NamedBus first{"I2C1"}, second{"I2C4"};

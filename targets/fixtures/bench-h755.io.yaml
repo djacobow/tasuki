@@ -20,4 +20,4 @@ signals:
   exp0_power: {to: mcu.PG8, active: high, initial: on, settle: 10 ms}
 overlays:
   # The HIL suites read command replies as standard log lines.
-  - set: {node: console, format: standard}
+  - set: {node: console, format: timestamped}

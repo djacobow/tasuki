@@ -11,4 +11,4 @@ signals:
   probe_V: {from: adc0.ch.0, unit: V, sample: {period: 200 ms}}
 overlays:
   # The HIL suites read command replies as standard log lines.
-  - set: {node: console, format: standard}
+  - set: {node: console, format: timestamped}

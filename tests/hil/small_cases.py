@@ -28,10 +28,13 @@ def _port(board):
 
 
 def port_counters(board, stream):
-    """The console port's rx bytes and dropped input bytes from board stats."""
-    match = board.query(stream, 'board stats', rf'console port{_port(board)}: rx (\d+) tx \d+ '
-                        r'bytes, (\d+) dropped input bytes, (\d+) dropped writes, (\d+) line errors')
-    assert match.group(3, 4) == ('0', '0'), match[0]
+    """The console port's rx bytes and dropped input bytes from board stats
+    (its first row; the second must show no dropped writes or line errors)."""
+    port = _port(board)
+    match = board.query(stream, 'board stats',
+                        rf'console port{port}: rx (\d+) tx \d+ bytes, (\d+) dropped input bytes')
+    errors = stream.watch_for(rf'console port{port}: (\d+) dropped writes, (\d+) line errors')
+    assert errors.group(1, 2) == ('0', '0'), errors[0]
     return int(match[1]), int(match[2])
 
 

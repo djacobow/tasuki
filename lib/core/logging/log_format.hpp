@@ -227,10 +227,10 @@ namespace tasuki::core {
       }
     };
 
-    // The session format: a reply's lines bare, its warnings, errors and
+    // The plain format: a reply's lines bare, its warnings, errors and
     // fatal lines after "! "; diagnostic lines as the standard log line, so
     // they never read as part of a reply.
-    struct SessionFormat {
+    struct PlainFormat {
       static bool Marked(const LogRecord& record) {
         return record.severity >= Level::warning;
       }
@@ -269,7 +269,7 @@ namespace tasuki::core {
 
   // A console session's default (docs/spec/io.md, IO-015-19): a reply bare,
   // its warnings and errors marked "! ", diagnostic lines as kLogFormat.
-  inline constexpr LogFormatter kSessionFormat{detail::SessionFormat::Size,
-                                               detail::SessionFormat::Format};
+  inline constexpr LogFormatter kPlainFormat{detail::PlainFormat::Size,
+                                             detail::PlainFormat::Format};
 
 }  // namespace tasuki::core

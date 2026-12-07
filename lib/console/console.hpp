@@ -11,7 +11,7 @@ compatible: tasuki/console
 description: One console (commands and logs) over any subset of byte-stream ports.
 handles: true
 properties:
-  format: {type: enum, values: [session, standard], default: session, description: "How each session writes lines (docs/spec/io.md, IO-015-19): session (a reply bare, its warnings and errors marked \"! \") or standard (the full log line, as the bench fixtures select); `log format` changes one session's."}
+  format: {type: enum, values: [plain, timestamped], default: plain, description: "How each session writes lines (docs/spec/io.md, IO-015-19): plain (a reply bare, its warnings and errors marked \"! \") or timestamped (the full log line, as the bench fixtures select); `log format` changes one session's."}
 consumes:
   port0: {interface: stream, optional: true, without: [port0], requires: {max_write: 512 bytes}}
   port1: {interface: stream, optional: true, without: [port1], requires: {max_write: 512 bytes}}
@@ -33,24 +33,23 @@ consumes:
 
 namespace tasuki::console {
 
-  // A console session's line format (docs/spec/io.md, IO-015-19): the
-  // session format (core::kSessionFormat) or the standard log line
-  // (core::kLogFormat).
+  // A console session's line format (docs/spec/io.md, IO-015-19): plain
+  // (core::kPlainFormat) or the timestamped log line (core::kLogFormat).
 #define TASUKI_CONSOLE_FORMATS(X) \
-  X(session)                      \
-  X(standard)
+  X(plain)                        \
+  X(timestamped)
   TASUKI_ENUM(Format, std::uint8_t, TASUKI_CONSOLE_FORMATS)
 #undef TASUKI_CONSOLE_FORMATS
 
   // The format a name spells (the `tasuki/console` node's `format`
-  // property, generated as a string); session for anything else.
+  // property, generated as a string); plain for anything else.
   constexpr Format format_named(std::string_view name) {
     for (const auto& choice : enum_choices(Format{})) {
       if (name == choice.name) {
         return choice.value;
       }
     }
-    return Format::session;
+    return Format::plain;
   }
 
   // The console behavior over any subset of byte-stream ports (UART, USB
@@ -61,7 +60,7 @@ namespace tasuki::console {
   // session, its conversation; the console serves every session with one
   // command table and sends diagnostic lines to every port.
   //
-  // Each stream has a console session (core::Session; docs/design/
+  // Each stream has a console port (core::ConsolePort; docs/design/
   // sessions.md): a line typed there runs in it, and what the command logs
   // goes to that stream alone, written whole, now. A session takes its next
   // line only while its stream has room for a whole reply (the port's reply
@@ -81,7 +80,7 @@ namespace tasuki::console {
     // format: each session's format at every new connection.
     StreamSet(Platform& platform,
               const std::array<io::stream::Stream, N>& streams,
-              Format format = Format::session)
+              Format format = Format::plain)
         : streams_(Make(platform, streams, std::make_index_sequence<N>{})) {
       for (auto& state : streams_) {
         state.initial = &formatter(format);
@@ -116,9 +115,8 @@ namespace tasuki::console {
         auto& state = streams_[index];
         if (Poll(state, input->line)) {
           next_ = index + 1 == N ? 0 : index + 1;
-          input->session = {&state.session, state.connection};
-          state.replying = true;
-          state.reply_used = 0;
+          input->reply_to = {&state.port, state.connection};
+          state.replying = true;  // reply_used counts from Poll()'s clear
           return input;
         }
       }
@@ -141,11 +139,11 @@ namespace tasuki::console {
     // line, and only that port: nothing waits for a slow port.
     void output(const core::LogRecord& record) {
       for (auto& state : streams_) {
-        if (!Connected(state) || record.severity < state.session.level()) {
+        if (!Connected(state) || record.severity < state.port.level()) {
           continue;
         }
         const std::size_t size =
-            state.session.formatter().size(record, core::LineKind::diagnostic);
+            state.port.formatter().size(record, core::LineKind::diagnostic);
         const Marker marker(state.lost_bytes);
         if (!state.stream.room_for(Erase(state) + marker.view().size() +
                                    size)) {
@@ -157,34 +155,37 @@ namespace tasuki::console {
     }
 
     // The console session of stream `index`.
-    core::Session& session(std::size_t index) {
-      return streams_[index].session;
-    }
+    core::ConsolePort& port(std::size_t index) { return streams_[index].port; }
 
     // Log lines port `index` has lost for lack of room since startup.
     std::uint32_t dropped_lines(std::size_t index) const {
       return index < N ? streams_[index].lost_lines : 0;
     }
 
-    // The formatter a format names; the standard one with source locations
-    // unless locations(false).
+    // Reply lines port `index` dropped past its reply budget since startup.
+    std::uint32_t replies_over_budget(std::size_t index) const {
+      return index < N ? streams_[index].overruns : 0;
+    }
+
+    // The formatter a format names; the timestamped one with source
+    // locations unless locations(false).
     const core::LogFormatter& formatter(Format format) const {
-      if (format == Format::session) {
-        return core::kSessionFormat;
+      if (format == Format::plain) {
+        return core::kPlainFormat;
       }
       return locations_ ? core::kLogFormat : core::kLogFormatWithoutLocations;
     }
 
-    // Whether the standard format shows records' source locations after
+    // Whether the timestamped format shows records' source locations after
     // the message (on by default), for every session using it now or later.
     void locations(bool show) {
       locations_ = show;
       for (auto& state : streams_) {
-        if (Standard(*state.initial)) {
-          state.initial = &formatter(Format::standard);
+        if (Timestamped(*state.initial)) {
+          state.initial = &formatter(Format::timestamped);
         }
-        if (Standard(state.session.formatter())) {
-          state.session.formatter(formatter(Format::standard));
+        if (Timestamped(state.port.formatter())) {
+          state.port.formatter(formatter(Format::timestamped));
         }
       }
     }
@@ -203,14 +204,20 @@ namespace tasuki::console {
       for (std::size_t index = 0; index < N; ++index) {
         [[maybe_unused]] const auto& state = streams_[index];
         [[maybe_unused]] const auto c = state.stream.counters();
+        // Three short rows, each within a record's message even with every
+        // counter at its widest (ConsolePort::kMessageSize).
+        [[maybe_unused]] const auto port = static_cast<unsigned>(index);
         TASUKI_LOG(scheduler, core::Level::info,
-                   "console port{}: rx {} tx {} bytes, {}"
-                   " dropped input bytes, {} dropped writes, {}"
-                   " line errors, {} log lines dropped, {} replies over"
-                   " budget, {} replies discarded",
-                   static_cast<unsigned>(index), c.rx_bytes, c.tx_bytes,
-                   c.rx_dropped, c.tx_dropped, c.line_errors, state.lost_lines,
-                   state.overruns, state.discarded);
+                   "console port{}: rx {} tx {} bytes, {} dropped input bytes",
+                   port, c.rx_bytes, c.tx_bytes, c.rx_dropped);
+        TASUKI_LOG(scheduler, core::Level::info,
+                   "console port{}: {} dropped writes, {} line errors, {} log"
+                   " lines dropped",
+                   port, c.tx_dropped, c.line_errors, state.lost_lines);
+        TASUKI_LOG(scheduler, core::Level::info,
+                   "console port{}: {} replies over budget, {} replies"
+                   " discarded",
+                   port, state.overruns, state.discarded);
       }
     }
 
@@ -218,12 +225,16 @@ namespace tasuki::console {
     struct StreamState {
       StreamState(Platform&, io::stream::Stream handle)
           : stream(handle),
-            display(
-                this,
-                [](void* context, std::string_view text) {
-                  (void)static_cast<StreamState*>(context)->stream.write(text);
-                }),
-            session(this, &kSession) {}
+            // Echo, erase and redraw belong to the connection whose input
+            // they show: refused once it has changed (IO-015-23), so a
+            // partly typed line never reaches the next connection.
+            display(this,
+                    [](void* context, std::string_view text) {
+                      auto& state = *static_cast<StreamState*>(context);
+                      const std::array<std::string_view, 1> pieces{text};
+                      (void)state.stream.write(pieces, state.connection);
+                    }),
+            port(this, &kPort) {}
 
       StreamState(const StreamState&) = delete;
       StreamState& operator=(const StreamState&) = delete;
@@ -231,9 +242,9 @@ namespace tasuki::console {
       io::stream::Stream stream;
       Input input;
       LineDisplay display;
-      core::Session session;  // this stream's console session
+      core::ConsolePort port;  // this stream's console port and session
       // The session's formatter at each new connection.
-      const core::LogFormatter* initial = &core::kSessionFormat;
+      const core::LogFormatter* initial = &core::kPlainFormat;
       std::uint32_t connection = 0, line_errors = 0;
       // Bytes of lines lost since the last marker, and lines lost in all.
       std::uint32_t lost_bytes = 0, lost_lines = 0;
@@ -283,7 +294,7 @@ namespace tasuki::console {
       std::size_t size_ = 0;
     };
 
-    // The session's operations (core::Session) on its stream.
+    // The port's operations (core::ConsolePort) on its stream.
     static StreamState& State(void* owner) {
       return *static_cast<StreamState*>(owner);
     }
@@ -300,7 +311,7 @@ namespace tasuki::console {
         return core::Status::disconnected;
       }
       const std::size_t size =
-          state.session.formatter().size(record, core::LineKind::reply);
+          state.port.formatter().size(record, core::LineKind::reply);
       const std::size_t budget = state.stream.reply_budget();
       if (pace == core::Pace::now && state.replying &&
           state.reply_used + size > budget) {
@@ -337,16 +348,16 @@ namespace tasuki::console {
       return writable > used ? writable - used : 0;
     }
 
-    static constexpr core::Session::Operations kSession{
+    static constexpr core::ConsolePort::Operations kPort{
         [](void* owner) { return State(owner).stream.connection(); },
         SessionWrite,
         [](void* owner, const core::LogRecord& record) {
-          return State(owner).session.formatter().size(record,
-                                                       core::LineKind::reply);
+          return State(owner).port.formatter().size(record,
+                                                    core::LineKind::reply);
         },
         SessionRoom};
 
-    static bool Standard(const core::LogFormatter& formatter) {
+    static bool Timestamped(const core::LogFormatter& formatter) {
       return &formatter == &core::kLogFormat ||
              &formatter == &core::kLogFormatWithoutLocations;
     }
@@ -360,7 +371,7 @@ namespace tasuki::console {
     static bool Write(StreamState& state, const Marker& marker,
                       const core::LogRecord& record, core::LineKind kind) {
       core::LogScratch scratch;
-      const auto line = state.session.formatter().format(record, kind, scratch);
+      const auto line = state.port.formatter().format(record, kind, scratch);
       std::array<std::string_view, 5> pieces{marker.view()};
       for (std::size_t index = 0; index < line.count; ++index) {
         pieces[1 + index] = line.pieces[index];
@@ -427,8 +438,8 @@ namespace tasuki::console {
       if (connection != state.connection) {
         const auto counters = state.stream.counters();
         state.connection = connection;
-        state.session.level(core::Level::info);
-        state.session.formatter(*state.initial);
+        state.port.level(core::Level::info);
+        state.port.formatter(*state.initial);
         state.input.reset();
         state.display.reset();
         state.lost_bytes = 0;
@@ -478,6 +489,11 @@ namespace tasuki::console {
           return false;
         }
         Notices(state);  // before the line that follows
+        // The notice took room CanReply() counted on: take the next line
+        // only once a whole reply fits again (IO-015-17).
+        if (!CanReply(state)) {
+          return false;
+        }
       }
       // Room for a whole command line (256 bytes) and its line end in one
       // call, so a 1 Mbaud UART's line is taken as fast as it arrives.
@@ -492,7 +508,12 @@ namespace tasuki::console {
         state.stream.consume(consumed.bytes);
         budget -= consumed.bytes;
         if (consumed.complete) {
+          // Erasing the shown line is the reply's first output and counts
+          // against its budget (IO-015-17), so what the command then writes
+          // within the budget always fits the room CanReply() saw.
+          state.reply_used = 0;
           if (state.stream.echo()) {
+            state.reply_used = Erase(state);
             state.display.clear();
           }
           return true;
@@ -578,7 +599,7 @@ namespace tasuki::console {
     // `tasuki/console` node's `format`).
     Console(Platform& platform,
             const std::array<io::stream::Stream, N>& streams,
-            Format format = Format::session, const char* name = nullptr)
+            Format format = Format::plain, const char* name = nullptr)
         : Base(name), streams_(platform, streams, format) {}
 
     // The console an IO description gives (docs/spec/io.md, IO-015-19): the
@@ -604,17 +625,15 @@ namespace tasuki::console {
                          "Set the lowest log level this session shows",
                          core::arg("level")),
           TASUKI_COMMAND(Console, LogFormat, "format",
-                         "Write this session's lines in the session or "
-                         "standard log format",
+                         "Write this session's lines plain or as "
+                         "timestamped log lines",
                          core::arg("format"))};
     }
 
     std::optional<InputLine> get_line() { return streams_.get_line(); }
 
     // The session lines from stream `index` run in.
-    core::Session& session(std::size_t index) {
-      return streams_.session(index);
-    }
+    core::ConsolePort& port(std::size_t index) { return streams_.port(index); }
 
     void replied() { streams_.replied(); }
 
@@ -622,6 +641,10 @@ namespace tasuki::console {
 
     std::uint32_t dropped_lines(std::size_t index) const {
       return streams_.dropped_lines(index);
+    }
+
+    std::uint32_t replies_over_budget(std::size_t index) const {
+      return streams_.replies_over_budget(index);
     }
 
     // Show where warnings and errors were logged (" (file.cpp:123)" after the
@@ -637,19 +660,19 @@ namespace tasuki::console {
     }
 
    private:
-    // `log level LEVEL`: the session's level (core::Session::level()).
+    // `log level LEVEL`: the session's level (core::ConsolePort::level()).
     core::Status LogLevel(core::Level level) {
       const auto reply = this->scheduler().reply_to();
       if (reply.empty()) {
         E_("Not in a console session");
         return core::Status::invalid_context;
       }
-      reply.session->level(level);
+      reply.port->level(level);
       I_("Log level {}", core::enum_name(level));
       return core::Status::ok;
     }
 
-    // `log format session|standard`: the session's formatter; the reply is
+    // `log format plain|timestamped`: the session's formatter; the reply is
     // already in the new format.
     core::Status LogFormat(Format format) {
       const auto reply = this->scheduler().reply_to();
@@ -657,7 +680,7 @@ namespace tasuki::console {
         E_("Not in a console session");
         return core::Status::invalid_context;
       }
-      reply.session->formatter(streams_.formatter(format));
+      reply.port->formatter(streams_.formatter(format));
       I_("Log format {}", enum_name(format));
       return core::Status::ok;
     }

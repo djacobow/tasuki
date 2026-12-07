@@ -34,8 +34,10 @@ namespace tasuki::drivers {
           TASUKI_COMMAND(WireModule, Read, "read", "Show both lines' levels")};
     }
 
+    // Busy until the previous caller's result is out, not only while the
+    // pins run: the driver is idle again before that result is delivered.
     core::Status Loopback() {
-      if (loopback_.request() != hal::Status::ok) {
+      if (pending_ || loopback_.request() != hal::Status::ok) {
         return core::Status::busy;
       }
       pending_ = true;
@@ -48,9 +50,11 @@ namespace tasuki::drivers {
       return core::Status::ok;
     }
 
-    // The result goes to whoever asked, once their stream has room.
+    // The result goes to whoever asked, once their stream has room (or
+    // core::ReplyRequest::kWait has passed).
     void Tick() {
-      if (!pending_ || loopback_.busy() || !request_.ready()) {
+      if (!pending_ || loopback_.busy() ||
+          !request_.ready(this->scheduler().now())) {
         return;
       }
       pending_ = false;

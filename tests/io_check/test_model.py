@@ -126,10 +126,10 @@ class Accepted(unittest.TestCase):
 
     def test_console_format(self):
         """A handles node's properties reach gen::Io beside its ports
-        (docs/spec/io.md, IO-015-19): the console's format, session unless
+        (docs/spec/io.md, IO-015-19): the console's format, plain unless
         set, as a fixture sets it."""
         from tasuki_io.gen_cpp import generate
-        for setting, value in (("", "session"), (", format: standard", "standard")):
+        for setting, value in (("", "plain"), (", format: timestamped", "timestamped")):
             with self.subTest(value):
                 result = model(f"""
                     devices:
@@ -142,9 +142,9 @@ class Accepted(unittest.TestCase):
                               generate(result, {}, "app", None))
         problem = failure("""
             devices:
-              console: {compatible: tasuki/console, format: plain}
+              console: {compatible: tasuki/console, format: fancy}
             """)
-        self.assertIn("plain", str(problem))
+        self.assertIn("fancy", str(problem))
 
     def test_sd_card_on_spi(self):
         result = model("""

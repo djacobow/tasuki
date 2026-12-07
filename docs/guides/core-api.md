@@ -136,7 +136,7 @@ empty. Outside modules, `TASUKI_LOG_AT(scheduler, level, ...)` records it, or
 pass `TASUKI_HERE` to `scheduler.log(level, TASUKI_HERE, format, ...)`.
 Subscribers decide whether to show it: `core::LogLocation` formats it as
 ` (file.cpp:123)` to follow the message. The host stdout sink shows it, and
-so does the console on standard log lines (a reply in the session format
+so does the console on timestamped log lines (a reply in the plain format
 leaves it out); `console.locations(false)` turns it off on a console.
 
 Logging is enabled by default and independent of commands. To build without it:
@@ -428,7 +428,7 @@ and command diagnostics print status names instead of numeric values.
 
 ## Log format
 
-The standard log line is
+The timestamped log line is
 `[ddd:hh:mm:ss.mmm] L module.function: message`,
 with the context left aligned in 22 columns. Names longer than that are
 ellipsized for display; records retain their full names. Days expand past three
@@ -439,8 +439,8 @@ and fatal records end with their source location, ` (file.cpp:123)`
 
 A console writes diagnostic lines that way. A command's own reply is shorter
 by default: the command line marked `> `, the reply bare, its warnings and
-errors marked `! `. `log format standard` switches one session to the
-standard line, and an app's `console` node can make that the default (the
+errors marked `! `. `log format timestamped` switches one session to the
+timestamped line, and an app's `console` node can make that the default (the
 bench fixtures do); see [IO-015-19](../spec/io.md#io-015-19).
 
 Log arguments print 64-bit integers in full, in decimal or hex, so statistics

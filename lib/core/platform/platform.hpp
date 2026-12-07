@@ -27,23 +27,24 @@ namespace tasuki::core {
     job
   };
 
-  // A console session (core/schedule/session.hpp).
-  class Session;
+  // A console port's core object (core/schedule/session.hpp).
+  class ConsolePort;
 
-  // Where the current work's replies belong: a session and the connection it
-  // was captured on. Empty outside a session (initialization, tasks, events,
-  // interrupts); expired once the session's connection has changed, so a
-  // reply can never reach a later connection.
+  // Where the current work's replies belong: a console session, named by
+  // its console port and the connection it was captured on. Empty outside a
+  // session (initialization, tasks, events, interrupts); expired once the
+  // port's connection has changed, so a reply can never reach a later
+  // connection.
   struct ReplyTo {
-    Session* session = nullptr;
+    ConsolePort* port = nullptr;
     std::uint32_t connection = 0;
 
-    bool empty() const { return session == nullptr; }
+    bool empty() const { return port == nullptr; }
 
-    // Defined with Session (core/schedule/session.hpp).
+    // Defined with ConsolePort (core/schedule/session.hpp).
     bool expired() const;
 
-    // Whether the session's stream has room for that many lines now (or
+    // Whether the port's stream has room for that many lines now (or
     // there is no one to reply to: empty or expired), so a task can write a
     // delayed result whole instead of losing it.
     bool ready(std::size_t lines = 1) const;

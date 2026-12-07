@@ -744,7 +744,7 @@ namespace tasuki::core {
         return !job.waiting_log_ || LogRoom() > 0;
       }
       return !job.waiting_log_ || job.reply_.expired() ||
-             job.reply_.session->room(job.reply_.connection) >= job.needed_;
+             job.reply_.port->room(job.reply_.connection) >= job.needed_;
     }
 
     // Caller holds the guard.
@@ -861,9 +861,14 @@ namespace tasuki::core {
       }
       const auto context = platform_.context();
       Listing& listing =
-          context.reply.empty() ? listing_ : context.reply.session->listing_;
+          context.reply.empty() ? listing_ : context.reply.port->listing_;
       if (listing.active()) {
-        return Status::busy;
+        // A listing for a connection that has ended gives way: the port's
+        // new session must not wait for it to notice (IO-015-23).
+        if (!listing.job_.reply_.expired()) {
+          return Status::busy;
+        }
+        (void)CancelJob(listing.job_);
       }
       listing.owner_ = owner;
       listing.report_ = report;
@@ -1214,11 +1219,11 @@ namespace tasuki::core {
     Status SessionWrite(const Context& context, Level level,
                         SourceLocation location, const FormatArgs& message,
                         Job* job) {
-      auto& session = *context.reply.session;
+      auto& session = *context.reply.port;
       if (level == Level::debug && session.level() != Level::debug) {
         return Status::ok;
       }
-      std::array<char, Session::kMessageSize> text;
+      std::array<char, ConsolePort::kMessageSize> text;
       const auto formatted = format_to(text, message);
       const LogRecord record{platform_.now(),
                              level,

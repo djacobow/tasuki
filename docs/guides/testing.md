@@ -91,7 +91,7 @@ Edit `local/hil/nucleo-h563zi.toml` with the board's ST-LINK serial
 fixtures require the features the `hil` variant selects (they read the
 build's `build-config.json`, which records every artifact's path) and the
 board's bench fixture, which adds attached devices such as the SD reader and
-makes the console write every line in the standard log format the checks
+makes the console write every line in the timestamped log format the checks
 read ([TGT-009-06](../spec/targets.md#tgt-009-06)). The suite
 recompiles the selected build before programming, so the factory HEX, both
 slot ELFs and OTA package match.
