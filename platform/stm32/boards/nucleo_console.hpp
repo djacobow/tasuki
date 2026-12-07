@@ -23,10 +23,8 @@ namespace board::console {
 
   namespace detail {
     using Event = decltype(io.runtime)::EventType;
-    inline tasuki::console::Console<
-        Event, Platform, std::tuple_size_v<decltype(io.console_ports)>>
-        terminal{platform, io.console_ports,
-                 tasuki::console::format_named(app::gen::Io::console_format)};
+    inline tasuki::console::DescribedConsole<Event, Platform, app::gen::Io>
+        terminal{platform, io};
     inline tasuki::platform::stm32::Board<Event> commands{
         platform, [](tasuki::core::SchedulerInterface<Event>& scheduler) {
           terminal.log_statistics(scheduler);

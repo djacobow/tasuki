@@ -290,8 +290,8 @@ pointers own no state. See [byte streams](io.md#io-015).
 
 <a name="stm32-007-02" href="#stm32-007-02">STM32-007-02</a> The full STM32 example has one console over the ports its IO description
 gives it (USART3, USB, TCP 1000, by feature): the providers are generated
-`io` members, and the composition builds `console::Console` from the
-generated `console_ports`. `stm32::UartConsole<Event>` is a standalone UART
+`io` members, and the composition builds `console::DescribedConsole` from
+the generated `gen::Io` (its `console_ports` and `console_format`). `stm32::UartConsole<Event>` is a standalone UART
 console (it owns a `UartStream` and starts it at stage 1) for programs
 without a description.
 

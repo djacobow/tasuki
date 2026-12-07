@@ -577,6 +577,18 @@ namespace tasuki::console {
             Format format = Format::session, const char* name = nullptr)
         : Base(name), streams_(platform, streams, format) {}
 
+    // The console an IO description gives (docs/spec/io.md, IO-015-19): the
+    // generated gen::Io's `console` node ports and format. Every build from
+    // a description constructs its console this way (DescribedConsole).
+    template <typename Io>
+      requires requires(const Io& io) {
+                 io.console_ports;
+                 Io::console_format;
+               }
+    Console(Platform& platform, const Io& io)
+        : Console(platform, io.console_ports,
+                  format_named(Io::console_format)) {}
+
     // "terminal": an application's own command module may be "console".
     static constexpr const char* name() { return "terminal"; }
 
@@ -649,5 +661,10 @@ namespace tasuki::console {
     StreamSet<Platform, N> streams_;
   };
 
+  // The Console for a generated gen::Io: as many ports as its `console`
+  // node connects. Construct it from the platform and the Io.
+  template <typename Event, typename Platform, typename Io>
+  using DescribedConsole =
+      Console<Event, Platform, std::tuple_size_v<decltype(Io::console_ports)>>;
 
 }  // namespace tasuki::console

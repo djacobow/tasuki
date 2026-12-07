@@ -4,6 +4,8 @@
 
 #include <chrono>
 #include <string>
+#include <string_view>
+#include <type_traits>
 #include <vector>
 
 #include "console/console.hpp"
@@ -780,4 +782,28 @@ TEST_CASE("each formatter's size is the length of what it formats") {
   CHECK(session(plain, core::LineKind::reply) == "Application 0.1\r\n");
   CHECK(session(located, core::LineKind::reply) == "! Application 0.1\r\n");
   CHECK(session(located, core::LineKind::diagnostic) == text);
+}
+
+namespace {
+  // A stand-in for a generated gen::Io: the `console` node's ports and
+  // format, as tools/tasuki_io/gen_cpp.py emits them.
+  struct DescribedIo {
+    std::array<tasuki::io::stream::Stream, 2> console_ports;
+    static constexpr auto console_format = std::string_view{"standard"};
+  };
+}  // namespace
+
+// IO-015-19: a console built from a description takes its ports and format.
+TEST_CASE("a described console takes its ports and format from the Io") {
+  test::Fake platform;
+  FakeStream a, b;
+  const DescribedIo io{{a.stream(), b.stream()}};
+  tasuki::console::DescribedConsole<test::Event, test::Fake, DescribedIo>
+      console{platform, io};
+  static_assert(
+      std::is_same_v<decltype(console),
+                     tasuki::console::Console<test::Event, test::Fake, 2>>);
+  (void)console.get_line();  // a new connection applies the format
+  CHECK(&console.session(0).formatter() == &core::kLogFormat);
+  CHECK(&console.session(1).formatter() == &core::kLogFormat);
 }

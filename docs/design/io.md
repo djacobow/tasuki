@@ -1587,8 +1587,8 @@ description still has a `tasuki/console` node: it has no driver, so it gets
 no member, but the checker sees it consume its ports (a stream port has one
 consumer) and the graph shows it. For it, `io.hpp` adds a data member,
 `std::array<io::stream::Stream, N> console_ports{usart3.stream(), tcp1000.stream()}`,
-listing the present ports, and the composition builds `Console terminal{platform,
-io.console_ports}`. Which ports a build has is decided in one place, the
+listing the present ports, and the composition builds `DescribedConsole<Event, Platform, gen::Io>
+terminal{platform, io}`, which reads those ports and the node's `format`. Which ports a build has is decided in one place, the
 description (`when:` on the `uart`, `usb` and `tcp` features); the meson
 components shrink to that one console member.
 

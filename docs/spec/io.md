@@ -707,8 +707,9 @@ one line per tick. The description's
 `console` node (`tasuki/console`, `port0` to `port3`, all optional) has no
 driver but `handles: true`, so the checker reserves its ports and the
 generator adds `std::array<io::stream::Stream, N> console_ports` (the connected
-ports, in port order) to `gen::Io`; the composition builds `Console terminal{platform,
-io.console_ports, format_named(gen::Io::console_format)}` (the node's `format`, IO-015-19). The STM32 console's `console` takes `vcp` (each board
+ports, in port order) to `gen::Io`; every build from a description constructs its console
+the same way, `console::DescribedConsole<Event, Platform, gen::Io> terminal{platform, io}`,
+which takes the node's ports and `format` (IO-015-19) from `gen::Io`. The STM32 console's `console` takes `vcp` (each board
 file's ST-LINK UART, named by role whatever its instance), `usb` and
 `tcp1000` (the application's TCP port), each present with its feature. `stm32::UartConsole<Event>` remains
 a standalone UART console for programs without a description.
