@@ -86,7 +86,7 @@ fs unmount
 `sd probe` initializes and validates the card before mount. A mounted volume
 rejects another probe until unmounted. Listing stops after 256 entries.
 Read emits hex/ASCII, defaults to offset zero and 128 bytes, and accepts 1–4096
-bytes per request. It never sends binary file contents directly to a console.
+bytes per request. It never sends binary file contents directly to a console port.
 
 The initialized-card transport uses CMD17 and verifies each sector's CRC16.
 It reads R1 and the data token incrementally, then clocks only the 512-byte

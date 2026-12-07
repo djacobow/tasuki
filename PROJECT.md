@@ -49,11 +49,11 @@ they relate to the design documents.
 
 <a name="core-001-01" href="#core-001-01">CORE-001-01</a> Build a simple, non-preemptive task scheduler suitable for embedded projects.
 
-<a name="core-001-02" href="#core-001-02">CORE-001-02</a> The shared embedded console runs on NUCLEO-H563ZI and NUCLEO-H755ZI-Q, with
+<a name="core-001-02" href="#core-001-02">CORE-001-02</a> The STM32 console example runs on NUCLEO-H563ZI and NUCLEO-H755ZI-Q, with
 LED/button commands, UART and USB CDC console ports, and optional lwIP Ethernet/TCP.
 Host and fake-time examples exercise the same scheduler independently of hardware.
 Longer-term applications may include multiple UARTs, CAN buses, and additional
-network listeners beyond the current single-client TCP console.
+network listeners beyond the current single-client TCP console port.
 
 <a name="language-and-tools"></a>
 <a name="core-002"></a>
@@ -1053,7 +1053,7 @@ console collects lines (up to 256 command bytes each), dispatching one per 1 ms
 invocation. A full ring drops and counts bytes; this is bounded burst
 buffering, not flow control for unlimited sustained input.
 
-<a name="core-028-09" href="#core-028-09">CORE-028-09</a> Both examples provide an application-owned USB CDC ACM console on CN13 (Type-C
+<a name="core-028-09" href="#core-028-09">CORE-028-09</a> Both examples provide an application-owned USB CDC ACM console port on CN13 (Type-C
 on H563, Micro-AB on H755), using a shared pinned ST USB Device Library submodule. UART and USB retain separate
 partial lines and echo while sharing command dispatch and log output. UART,
 USB and TCP are byte-stream ports of one console module
@@ -1092,7 +1092,7 @@ one list. Names are borrowed static strings;
 unknown values return `"unknown"`. Explicit values are supported without requiring
 contiguous numbering; duplicate-value aliases are outside this helper's scope.
 
-<a name="core-028-13" href="#core-028-13">CORE-028-13</a> The UART console echoes appended characters once in task context, clears the
+<a name="core-028-13" href="#core-028-13">CORE-028-13</a> On the UART console port, the console echoes appended characters once in task context, clears the
 typed line on Return, and logs the submitted command before dispatch. UART interrupts do not
 transmit or log synchronously. Backspace/Delete support basic line editing, and
 log output preserves unfinished input by erasing and redrawing it. Terminal-local

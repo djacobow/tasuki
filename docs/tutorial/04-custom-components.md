@@ -15,7 +15,8 @@ The usual way to give the console a new source of bytes is a byte-stream
 provider: an object that hands out `io::stream::Stream` handles
 ([byte streams](../spec/io.md#io-015)). The shared
 `console::Console<Event, Platform, N>` (`lib/console/console.hpp`) then does
-line collection, echo, sessions and log output over it, alongside any other
+line collection, echo, a console session and log output over it
+([terms](../spec/io.md#io-015-20)), alongside any other
 ports. A provider supplies `peek()`/`consume()` over its input buffer
 (`io::stream::Ring` for an interrupt producer), all-or-nothing `write()`,
 `writable()`, `connection()`, `counters()` and whether the far end expects device

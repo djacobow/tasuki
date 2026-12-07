@@ -4,7 +4,7 @@ A C++20 cooperative scheduler for embedded applications, with fixed storage,
 run-to-completion callbacks, and optional logging, commands, and networking.
 Host and fake-time platforms let you develop and test without hardware. On
 STM32 Nucleo boards (H563, H755, H503, H533 and G0B1), Tasuki adds UART, USB
-and TCP consoles, an A/B bootloader with firmware updates, and drivers for
+and TCP console ports, an A/B bootloader with firmware updates, and drivers for
 the parts a board's description names.
 
 *The name:* a tasuki (襷) is the cloth sash the runners of an ekiden, a
@@ -78,7 +78,7 @@ Each example is a standalone app. Start your own with
 | [console](examples/console/console.cpp) | Logging and a command console on stdin/stdout | Your computer |
 | [counter](examples/counter/README.md) | A module with its own fake-time test | Your computer |
 | [system](examples/system/system.cpp) | Repeating work, events, interrupt timers, statistics | Your computer |
-| [blinky](examples/blinky/README.md) | The smallest board app: an LED and a UART console | ARM toolchain, any supported board |
+| [blinky](examples/blinky/README.md) | The smallest board app: an LED and a console on the UART | ARM toolchain, any supported board |
 | [storage](examples/storage/README.md) | An SD card and FAT commands from the libraries | ARM toolchain, H563 or H755 with an SD reader |
 | [stm32_console](examples/stm32_console/) | The full console: USB, Ethernet, OTA, displays, the HIL suites' firmware | ARM toolchain, a board |
 

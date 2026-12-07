@@ -33,10 +33,10 @@ first).
 
 The NUCLEO-H503RB (`--board nucleo-h503rb`, `platform/stm32/boards/nucleo-h503rb/`) has 128 KiB
 of flash and 32 KiB of RAM. It supports the `uart` and `usb` features
-and `ssd1306`, without a bootloader: the consoles are the ST-LINK
+and `ssd1306`, without a bootloader: the console ports are the ST-LINK
 virtual COM port (USART3, PA4 TX / PA3 RX, 1,000,000 baud, GPDMA1 channel 0
 transmit, as on the H563) and the USB-C port, and the SSD1306 is on I2C1,
-PB6 SCL / PB7 SDA, at 0x3c. Its one user LED is `board led 1`. Both consoles
+PB6 SCL / PB7 SDA, at 0x3c. Its one user LED is `board led 1`. Both ports
 have 1 KiB output buffers to fit the RAM (`kTxCapacity`, and `kUsbTxCapacity`
 matched by the `usb` node's `tx_buffer` in its `board.io.yaml`).
 
@@ -49,7 +49,7 @@ meson compile -C build/h503 flash-openocd
 The NUCLEO-H533RE (`--board nucleo-h533re`, the same MB1814 board with an
 STM32H533RE: 512 KiB flash, 272 KiB RAM) is set up the same way, with the
 same `uart`, `usb` and `ssd1306` support and 4 KiB output buffers; its UART
-console is USART2 (PA2 TX / PA3 RX), the board's default ST-LINK virtual COM
+console port is USART2 (PA2 TX / PA3 RX), the board's default ST-LINK virtual COM
 port. Each bench's SSD1306 is described by its fixture (`--fixture
 bench-h503` or `bench-h533`), which also turns on `ssd1306`. The H533's
 ST-LINK reports USB product ID `0483:3754`, which needs its own udev rule
@@ -59,8 +59,8 @@ next to the `374e` one the other boards use.
 
 The NUCLEO-G0B1RE (`--board nucleo-g0b1re`, `platform/stm32/boards/nucleo-g0b1re/`,
 an STM32G0B1RE: Cortex-M0+, 512 KiB flash, 144 KiB RAM) is the first ARMv6-M
-target. It builds the `uart` console on the ST-LINK virtual COM
-port, USART2 PA2 TX / PA3 RX at 1,000,000 baud with DMA1 channel 1 transmit,
+target. Its console has one port, the ST-LINK virtual COM
+port (feature `uart`), USART2 PA2 TX / PA3 RX at 1,000,000 baud with DMA1 channel 1 transmit,
 and nothing else yet: no USB connector, I2C, health or bootloader. The console
 and logs run on hardware and pass the board's HIL suite
 ([STM32-003-14](../spec/stm32.md#stm32-003-14)). The board's probe is an older
@@ -113,11 +113,11 @@ board's Type-C attachment circuitry. See ST's
 
 Unlike H755 OTG FS, H563 DRD FS has no VBUS disconnect interrupt. Suspend clears
 unfinished input and queued output; DTR is retained for normal host resume.
-Bus reset and DTR deassertion also clear session buffers. Physical reconnect and USB-C
+Bus reset and DTR deassertion also clear those buffers and start a new connection. Physical reconnect and USB-C
 attachment in both cable orientations have passed hardware checks.
 H563 hardware bring-up has verified HSI boot, UART/USB commands and logging,
 TX DMA, all three LEDs, button press/release, the 200 ms timer command, DHCP,
-large-packet ping, and the TCP console. Software reset recovers UART/USB and
+large-packet ping, and the TCP console port. Software reset recovers UART/USB and
 DHCP/TCP operation.
 
 The CubeMX project is `platform/stm32/boards/nucleo-h563zi/nucleo-h563zi.ioc`
@@ -233,7 +233,7 @@ unsigned decimal delay. Its interrupt-time callback schedules a task, which
 answers `Timer fired` on the port that started the timer. Issuing the command
 again from the same port moves the pending timer; another port gets `busy`
 until it has fired. Invalid, zero, or overflowing arguments are
-rejected. This command is shared by the H755 and H563 board consoles.
+rejected. This command is shared by the H755 and H563 console builds.
 
 `log level` and `log format` change only the port you type them on, until it
 reconnects: the lowest level of log line it shows (`debug` to `fatal`; your
@@ -294,16 +294,25 @@ programming; its transcripts and counters are saved under `build/hil/`. Keep
 other UART readers and debuggers detached. The suite also checks USB and TCP;
 physical LED/button validation remains separate.
 
-The H755 also exposes a USB CDC ACM console on **CN13 (Micro-AB)**. Connect a
+The H755 also exposes a USB CDC ACM console port on **CN13 (Micro-AB)**. Connect a
 USB data cable there and keep ST-LINK connected for power/debugging. On Linux,
 select `/dev/serial/by-id/usb-Tasuki_Tasuki_H755_console_*-if00` (typically a
 second `/dev/ttyACM*`). Open it with a serial terminal that asserts DTR; its baud
-setting is ignored. Disable local echo. Commands and log records are shared
-with USART3, but each port keeps its own partial-line buffer and echo.
+setting is ignored. Disable local echo. It is a second console session beside USART3's
+([IO-015-20](../spec/io.md#io-015-20)): the same commands and diagnostic
+log, but its own partly typed line, echo, replies and `log` settings.
 Avoid opening multiple readers on the same port: they compete for received bytes.
 
+A quick word on terms. A *stream* is just bytes, from a UART, a USB serial
+port or a TCP connection. The ports you give the console (`port0` to `port3`)
+are its *console ports*, and each has a *session*, your conversation on that
+port, with its own half-typed line, replies and `log` settings. The *console* is the one thing behind all of
+them: it runs commands from a single command table and sends log lines to
+every port.
+
 UART, USB and TCP are byte-stream ports of one console module, `terminal`
-(`console::Console`, `lib/console/console.hpp`). It registers one logger
+(`console::Console`, `lib/console/console.hpp`), with a console session per
+port; [IO-015-20](../spec/io.md#io-015-20) defines the terms. It registers one logger
 subscriber and one command source with the shared dispatcher and polls its
 ports round robin in one scheduled task. The `board` module provides hardware
 commands and does not forward port input/output.
@@ -358,7 +367,7 @@ sources after successful completion of stage2. Shutdown stops TCP before its net
 the `console` node in `app.io.yaml` another port; to add a component, add its
 selection/registration in this Meson file. Do not edit the generated header. The `logging` option remains independent.
 USB middleware is omitted when USB is disabled. CubeMX's existing USART3/DMA
-peripheral initialization remains, but no UART console RX/TX is started when UART
+peripheral initialization remains, but no UART console port RX/TX is started when UART
 is disabled. The same options apply to H563 using `build/arm`.
 These options are independent of `-Dlogging=false`.
 
@@ -369,7 +378,7 @@ includes the USB port's byte and drop counters. Output while unconfigured or DTR
 buffers fill. DTR deassertion, bus reset, and disconnect clear unfinished input
 and queued USB output. UART remains available independently.
 
-`platform/stm32/console/usb/` owns the shared console, CDC glue, and descriptors.
+`platform/stm32/console/usb/` owns the USB stream provider, CDC glue, and descriptors.
 Both boards use ST's USB Device Library **v2.11.3**, pinned as a shared submodule
 under `third_party/STM32_USB_Device_Library` rather than depending on CubeH7.
 Each board's `usb/` directory (`platform/stm32/boards/nucleo-h563zi/usb/`,
@@ -427,14 +436,15 @@ plus corresponding 25 MHz crystal-mode firmware settings.
 
 ## Console line editing
 
-The shared H563/H755 UART console echoes the pending line from its scheduled
-input task. Newly appended characters are written once, rather than redrawing
+The console echoes the pending line on each port whose stream expects echo
+(the UART and USB ports) from its scheduled input task. Newly appended characters are written once, rather than redrawing
 the whole line at every poll; edits and intervening logs still redraw as needed.
 Return clears that line with an ANSI erase-line sequence, then logs `> command` before
 dispatch. Backspace/Delete remove the last character. Incoming logs temporarily
 clear and redraw unfinished input. This is a single-line editor: use an ANSI
 terminal and keep input within the terminal width. Echo remains available without
-logging; the submitted-command record follows normal logging/filtering rules.
+logging; the `> command` line is a session line, written to that port alone
+([IO-015-16](../spec/io.md#io-015-16)), and is absent without logging.
 
 ## Console library
 
@@ -445,9 +455,9 @@ borrowed callback context; `BufferedOutput` manages bounded asynchronous output
 for UART DMA and USB. `Module<Derived, Event>` supplies the common 1 ms task,
 dropped-input reporting, command logging/dispatch, and source/subscriber
 registration. `Console<Event, Platform, N>` (module `terminal`) runs one console
-over up to four byte-stream ports through `StreamSet`, with per-port line
-collection and echo; the ports' providers keep their own session and transfer
-behavior.
+over up to four byte-stream ports through `StreamSet`, with a console session,
+line collection and echo per port; the ports' providers keep their own
+connections and transfer behavior.
 
 The application owns the UART, USB and TCP stream providers.
 UART/USB C callbacks keep only routing pointers, detached after hardware is

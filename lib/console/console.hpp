@@ -56,6 +56,10 @@ namespace tasuki::console {
   // The console behavior over any subset of byte-stream ports (UART, USB
   // CDC, TCP, ...; docs/spec/io.md "Byte streams"), without the module:
   // Console below, and standalone consoles that own their port, wrap it.
+  // Terms (docs/spec/io.md, IO-015-20): a stream is a port's bytes; the
+  // streams given to a console are its ports; each port has a console
+  // session, its conversation; the console serves every session with one
+  // command table and sends diagnostic lines to every port.
   //
   // Each stream has a console session (core::Session; docs/design/
   // sessions.md): a line typed there runs in it, and what the command logs

@@ -164,6 +164,21 @@ criteria: [docs/design/io-plan.md](docs/design/io-plan.md).
   existing console/memory/UART stress cases unchanged on both boards; 16 KiB bridged intact.
   Open: remote bus serving a stream, other UART instances, line settings/flow control, serial devices.
 
+## Console sessions
+
+Built on the `sessions` branch from the [sessions design](docs/design/sessions.md).
+
+- [x] Phases 0 to 4: renames, session plumbing, session output (each port's
+  replies to that port alone, reply budgets, listings, delayed results),
+  drop-and-mark diagnostic lines, and per-session `log level` and
+  `log format` with the session format as the default.
+- [ ] One-output build for small boards (no per-session state), deferred
+  until a board needs the RAM
+  ([design](docs/design/sessions.md#small-boards-one-output)).
+- [ ] Per-session command subsets, for example a TCP session limited to some
+  modules' commands: a session setting like `log format`, keeping one command
+  table rather than one console per stream.
+
 ## Test organization
 
 - [x] Keep Catch2 C++ tests and migrate Python tooling/process/starter runners to pytest; install the pinned test dependency in CI.

@@ -78,7 +78,8 @@ Non-goals:
 Today "port" means a stream handle (`io::stream::Port`), the console's stream
 slots (`port0..port3`) and, loosely, the hardware; "session" means a
 connection number (`Port::session()`); "source" means where commands come from.
-This design uses, and phase 0 renames the code to:
+This design uses, and phase 0 renames the code to (the specification's terms
+are [IO-015-20](../spec/io.md#io-015-20)):
 
 | Term | Means | Today |
 | --- | --- | --- |

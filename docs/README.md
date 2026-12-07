@@ -34,7 +34,7 @@ How to do one thing, once you know the basics.
 | [Boards](guides/boards.md) | Each supported board: building for it, its console, clocks and USB |
 | [Your own board](guides/own-board.md) | A board in your project instead of in Tasuki: copying one, the rules, A/B |
 | [Programming STM32 boards](guides/programming.md) | `flash`, `flash-openocd` and `flash-plan`: which images, probe and tools |
-| [Ethernet networking](guides/networking.md) | The `net` and `tcp` features, addressing and the TCP console |
+| [Ethernet networking](guides/networking.md) | The `net` and `tcp` features, addressing and the TCP console port |
 | [Testing](guides/testing.md) | Host tests and the hardware-in-the-loop suites, including bench bring-up with `tools/hil.py` |
 | [Building and checking Tasuki](guides/building.md) | Tasuki's own build, formatting, lint, the ARM compile check and sanitizers |
 | [STM32 memory and allocation](guides/memory.md) | Stack policy, the heap trap and the allocation audit |

@@ -1,7 +1,7 @@
 # TCP files and directories
 
 The optional `file-transfer` feature adds a binary file service on TCP port
-1002. It requires `net` and `fatfs`; it is independent of the text console on
+1002. It requires `net` and `fatfs`; it is independent of the TCP console port on
 1000 and the flash OTA protocol on 1001. The full STM32 profile includes it.
 The protocol and filesystem lease live in `lib/storage/`; the scheduler/TCP
 adapter lives in `lib/net/file_transfer.hpp`.

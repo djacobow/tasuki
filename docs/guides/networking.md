@@ -5,7 +5,7 @@ module to either board selection of the STM32 console. It is off by default
 and independent of logging,
 UART, and USB. No networking methods are added to the scheduler/platform API.
 Networking supports IPv4 ARP, ping, DHCP/static addressing, and a single-client
-TCP console. IPv6, DNS, TLS, fragmentation/reassembly, and a general connection
+TCP console port. IPv6, DNS, TLS, fragmentation/reassembly, and a general connection
 API are not implemented yet. Besides DHCP, UDP serves fixed-port sockets
 (`net::UdpSockets`, `lib/net/udp.h`) such as the [remote bus](../spec/io.md#io-018).
 
@@ -76,7 +76,7 @@ initialization, packet processing, and shutdown do not use the runtime heap.
 
 On NUCLEO-H755ZI-Q, hardware checks passed for 100 Mbit full-duplex link,
 DHCP, static IPv4, ping (including 1,400-byte payloads), cable reconnection,
-and USB console responsiveness. Static addressing was tested by overriding
+and USB console port responsiveness. Static addressing was tested by overriding
 the configuration in RAM before service initialization, using the board's
 current DHCP lease address; a reset restored the default DHCP configuration.
 The RX adapter treats a null chain head as a new packet: ST's HAL retains the
@@ -101,7 +101,7 @@ connection discards partial input and queued output. The next connection starts
 fresh. Logs are shared across all subscribers, including commands entered on
 UART or USB. Input uses the common line collector and dispatcher; the local
 terminal supplies echo. This is plain TCP, not Telnet or TLS, and has no
-authentication. Peer half-close also ends the session, so keep the connection
+authentication. Peer half-close also ends the connection, so keep the connection
 open while waiting for command output.
 
 Omitting the `tcp` feature removes this port from the console while retaining
@@ -123,8 +123,8 @@ Earlier H755 hardware checks passed for TCP `help`, `net status`, asynchronous
 timer logs, rejection of a second client, and reconnect after an unfinished command.
 Packet tests also cover a full receive window, complete-record output overflow,
 peer FIN/reset, and link-loss recovery. H563 has build coverage, including TCP
-without UART/USB/logging and networking without the TCP console. Its UART,
-USB, Ethernet, and TCP console also pass initial hardware bring-up checks.
+without UART/USB/logging and networking without the TCP console port. Its UART
+and USB console ports, Ethernet, and TCP console port also pass initial hardware bring-up checks.
 
 ## The full H563 console
 
@@ -136,7 +136,7 @@ meson compile -C build/net-h563
 meson compile -C build/net-h563 flash-openocd
 ```
 
-Keep ST-LINK connected, connect CN13 USB-C for the independent USB console,
+Keep ST-LINK connected, connect CN13 USB-C for the independent USB console port,
 and CN14 to a DHCP LAN. `net status` reports the address for `nc <address> 1000`.
 Use `target/stm32h5x.cfg` for H563. Both boards may remain connected: select each
 ST-LINK serial explicitly and give their OpenOCD servers separate ports, as

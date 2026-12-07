@@ -33,7 +33,7 @@ relate to the design documents.
 <a name="io-001-01" href="#io-001-01">IO-001-01</a> This specification states what is implemented. The rationale and the full
 target design are in [the IO design](../design/io.md), and the remaining work
 is in [the implementation plan](../design/io-plan.md). Phases 1 to 6 are
-implemented. Descriptions are checked on every build. The STM32 console's
+implemented. Descriptions are checked on every build. The STM32 console example's
 providers (I2C controllers, the MCU's lines, the MCP3425 and NCA9555), their
 device tables and indexes, and its [signals](#io-016) are generated from the
 description.
@@ -493,7 +493,7 @@ namespace app::gen {
   traits hold the peripheral, IRQs, pin setup, recovery pins, TIMINGR and its
   effective rate.
 - <a name="io-012-27" href="#io-012-27">IO-012-27</a> It `static_assert`s that the description's rate equals the traits' rate.
-- <a name="io-012-28" href="#io-012-28">IO-012-28</a> The console routes I2C1's IRQs to `components.io.i2c1`, and on the H755
+- <a name="io-012-28" href="#io-012-28">IO-012-28</a> The console example routes I2C1's IRQs to `components.io.i2c1`, and on the H755
   with `nca9555`, I2C4's IRQs to `components.io.i2c4`. I2C4's traits are
   `I2C4Traits` in `platform/stm32/boards/nucleo-h755zi-q/i2c4.hpp` (PF14/PF15, AF4, its
   own kernel-clock selection). Bus commands are the runtime's `io scan`,
@@ -638,6 +638,48 @@ and commands are unchanged.
 consumers (the console, bridges, serial devices) never know which kind of
 port they have.
 
+<a name="io-015-20" href="#io-015-20">IO-015-20</a> **Console terms.** The rest of this section, and every other specification,
+uses the terms in IO-015-21 to IO-015-24. Other things carry the name: the
+`console` IO node describes which ports are console ports; `stm32::Console`
+groups the console's modules in the STM32 example; `stm32::UartConsole` is a
+standalone single-UART console for programs without a description;
+`stm32_console` is the example application.
+
+- <a name="io-015-21" href="#io-015-21">IO-015-21</a> A **stream** is the bytes a port (a UART, the USB device, a TCP
+  listener) provides in each direction, with a connection number that changes
+  whenever a new host connects (IO-015-01, IO-015-02). It has no notion of
+  lines or commands.
+- <a name="io-015-22" href="#io-015-22">IO-015-22</a> A **console port** is a port whose stream the description's
+  `console` node consumes (`port0` to `port3`). Only console ports carry
+  commands, replies and the diagnostic log (IO-015-15); every other stream
+  belongs to its own consumer.
+- <a name="io-015-23" href="#io-015-23">IO-015-23</a> A **console session** is one console port's conversation: the
+  connection it is on, the line being typed, where the reply to that line and
+  any work it starts is written (IO-015-16), and the port's settings, its line
+  format and log level (IO-015-19). A new connection on the port starts the
+  session afresh: the partly typed line is discarded, output still due to the
+  previous connection is discarded (IO-015-16), and the settings return to the
+  console's format and level info.
+- <a name="io-015-24" href="#io-015-24">IO-015-24</a> The **console** is the one module that serves every session on its
+  ports (IO-015-08). It takes a line from each port in turn, runs it from a
+  command table shared by all sessions, and sends diagnostic log lines to
+  every connected port, where each session's settings decide how they are
+  shown.
+
+```mermaid
+flowchart LR
+  L[Logger] -->|diagnostic lines| C
+  subgraph C["Console: one command table"]
+    S0["Session 0: format, level"]
+    S1["Session 1: format, level"]
+    S2["Session 2: format, level"]
+  end
+  S0 <-->|port0| U[UART stream]
+  S1 <-->|port1| B[USB stream]
+  S2 <-->|port2| T[TCP stream]
+  X[Other stream] --- P[Bridge or protocol node]
+```
+
 <a name="io-015-15" href="#io-015-15">IO-015-15</a> A stream carries only what its one consumer writes. Commands, their
 replies and the diagnostic log travel only on streams the console consumes
 (IO-015-08); a stream given to a bridge or another protocol's node never
@@ -681,9 +723,9 @@ full ring drops and counts, never blocks.
 
 | ID | Provider | Binding (header) | Node | Notes |
 | --- | --- | --- | --- | --- |
-| <a name="io-015-04" href="#io-015-04">IO-015-04</a> | `stm32::UartStream` | `st/stm32-usart` (`platform/stm32/console/uart.hpp`) | `vcp` (each board's ST-LINK UART), feature `uart` | Board-selected USART and pins; RX interrupt into a 1 KiB ring, TX DMA double buffer; session 1 from init; echo |
-| <a name="io-015-05" href="#io-015-05">IO-015-05</a> | `stm32::UsbStream` | `st/stm32-usb` (`platform/stm32/console/usb/usb.hpp`) | `usb`, feature `usb` | CDC-ACM; a session per host open or reset; echo |
-| <a name="io-015-06" href="#io-015-06">IO-015-06</a> | `net::TcpStream` | `tasuki/lwip-tcp` (`lib/net/tcp_stream.h`) | `tcp1000` (in `app.io.yaml`), feature `tcp` | One listener, one client; a session per connection; no echo (clients echo locally) |
+| <a name="io-015-04" href="#io-015-04">IO-015-04</a> | `stm32::UartStream` | `st/stm32-usart` (`platform/stm32/console/uart.hpp`) | `vcp` (each board's ST-LINK UART), feature `uart` | Board-selected USART and pins; RX interrupt into a 1 KiB ring, TX DMA double buffer; connection 1 from init; echo |
+| <a name="io-015-05" href="#io-015-05">IO-015-05</a> | `stm32::UsbStream` | `st/stm32-usb` (`platform/stm32/console/usb/usb.hpp`) | `usb`, feature `usb` | CDC-ACM; a new connection per host open or reset; echo |
+| <a name="io-015-06" href="#io-015-06">IO-015-06</a> | `net::TcpStream` | `tasuki/lwip-tcp` (`lib/net/tcp_stream.h`) | `tcp1000` (in `app.io.yaml`), feature `tcp` | One listener, one client; a new connection number per client; no echo (clients echo locally) |
 
 <a name="io-015-07" href="#io-015-07">IO-015-07</a> TCP listeners consume the `ip` port of the lwIP node, `tasuki/lwip`
 (`lib/net/udp.h`, node `net`), which also provides UDP sockets; it claims the
@@ -699,7 +741,7 @@ when the `tcp`, `ota`, `file-transfer` and `stream-bridge` features are all
 selected.
 
 <a name="io-015-08" href="#io-015-08">IO-015-08</a> **The console** (`tasuki::console::Console<Event, Platform, N>`,
-`lib/console/console.hpp`) works over any subset of ports: one command
+`lib/console/console.hpp`; terms in IO-015-20) works over any subset of ports: one command
 source and log subscriber; diagnostic log lines to every connected port; per
 port a console session (IO-015-16), its own line collection, echo (where
 `echo()`), and a fresh line at each new connection; input polled round robin,
@@ -767,7 +809,7 @@ info. `log level` and `log format` change one session's settings
 <a name="io-015-09" href="#io-015-09">IO-015-09</a> **`io::StreamBridge`** (`tasuki/stream-bridge`, `lib/io/stream_bridge.hpp`)
 copies bytes both ways between ports `a` and `b`, in atomic writes of up to
 512 bytes that fit the destination; bytes wait in the source while the
-destination is full or disconnected. The console's `stream-bridge` feature
+destination is full or disconnected. The console example's `stream-bridge` feature
 bridges `tcp2000` (TCP 2000) to `usb`; the console example's overlay that
 gives the console its `usb` port applies only without `stream-bridge`
 (`when: features has usb and not (features has stream-bridge)`), so the
@@ -969,13 +1011,13 @@ LDAC timing) and power-down are not implemented; LDAC must be held low.
 There is no MCP4728 on the fixtures: it is covered by the checker and host
 tests only.
 
-<a name="io-017-07" href="#io-017-07">IO-017-07</a> **The STM32 console's signals:** both board descriptions declare `button`
+<a name="io-017-07" href="#io-017-07">IO-017-07</a> **The STM32 console example's signals:** both board descriptions declare `button`
 (B1 on PC13, `level`, every 20 ms) and `led1`–`led3` (LD1–LD3, `bool`, active
 high, readback every 100 ms); `board button` and `board led` still drive the
 same pins directly. The H563 bench fixture (`bench-h563.io.yaml`) adds
 `probe_V` (the MCP3425 in volts, every 200 ms), which replaced the `adc`
 module's `adc sample`. On the 80 kHz I2C1, one MCP3425 sample costs 6.525 ms of bus time
-(3.3% at 200 ms). The `io` runtime is now part of every console build.
+(3.3% at 200 ms). The `io` runtime is now part of every console example build.
 
 <a name="remote-bus"></a>
 <a name="io-018"></a>
@@ -1061,7 +1103,7 @@ and four deferred lines (`pin(i)`):
 write may or may not have arrived); drivers must not blindly replay an
 `uncertain` transaction.
 
-<a name="io-018-16" href="#io-018-16">IO-018-16</a> **The STM32 console** (feature `remote-bus`, which needs `net`): each board
+<a name="io-018-16" href="#io-018-16">IO-018-16</a> **The STM32 console example** (feature `remote-bus`, which needs `net`): each board
 serves its I2C1 and LD3 (so its `led3` signal is absent) on UDP 5701, and
 uses the other's from 5702. The H755 reads the H563's MCP3425 as `remote_V`
 and drives the H563's LD3 as `remote_led`; the H563 drives the H755's SSD1306
@@ -1090,7 +1132,7 @@ implemented, and no current check enforces them:
   synthetic signals, the `scale:` float view of raw codes, calibration
   stages, signal overlays, signals inside components, and autonomous
   (provider-pushed) sampling.
-- <a name="io-019-06" href="#io-019-06">IO-019-06</a> **Byte streams:** additional UART streams beyond the board-selected console, line
+- <a name="io-019-06" href="#io-019-06">IO-019-06</a> **Byte streams:** additional UART streams beyond the board-selected console port, line
   settings (`configure`), flow control, RS-485 direction, serial devices
   (a GPS, Modbus), and serving a stream over the remote bus.
 - <a name="io-019-07" href="#io-019-07">IO-019-07</a> **Transfer splitting and capability queries:** the binding `chunk`

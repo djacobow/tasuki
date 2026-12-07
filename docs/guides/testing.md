@@ -56,15 +56,15 @@ test may leave its uniquely named file for inspection. Real OTP is never written
 - CN14 Ethernet connected to a DHCP LAN reachable from the host.
 - ARM compiler, GDB, OpenOCD, Python 3.11+, and the pinned HIL dependencies.
 - A console example build for the board with the bootloader, UART, USB,
-  networking and the TCP console (the `hil` variant).
+  networking and the TCP console port (the `hil` variant).
 
 Every selected hardware test **mass-erases main flash and programs/verifies the
 factory image** before it runs. This includes filtered and single-test runs;
 there is no reuse-installed-firmware option. Factory provisioning clears both
 slots and metadata, installs confirmed A, invalidates the old retained fault
 record in RAM, clears bank-B emulated OTP, and leaves real OTP untouched. Closing
-other UART/USB terminals and TCP console clients avoids competing readers or
-the console's single-client limit.
+other UART/USB terminals and TCP clients avoids competing readers or
+the TCP console port's single-client limit.
 
 ```sh
 export UV_CACHE_DIR="$PWD/build/uv-cache"
@@ -162,13 +162,13 @@ console commands and the timer, the button and LED signals, health (watchdog
 status, hardware CRC, and a fault and a watchdog hang each captured and
 retained across the reset they cause), a USB command burst, software reset
 with USB re-enumeration, and the bench SSD1306's I2C transfer counts (what the
-panel shows still needs a person to look). The build needs the USB console,
+panel shows still needs a person to look). The build needs the USB console port,
 health and the bench fixture; no bootloader, UART, network or GDB is used. The
 health checks provoke their fault through OpenOCD: stop at the health
 heartbeat (an ordinary task, so interrupts are enabled), plant an instruction
 in RAM (`udf`, or a branch to itself) and resume there; the capture code's
 `bkpt` is stepped over so the reset follows. Each test mass-erases main flash
-and installs the console ELF. The UART console is present in the image but
+and installs the console ELF. The UART console port is present in the image but
 untested here.
 
 ```sh
@@ -184,7 +184,7 @@ build/hil-venv/bin/python -B -m pytest --hil --hil-config local/hil/nucleo-h533r
 ### NUCLEO-G0B1RE
 
 The G0 has no user USB connector, so its suite (`tests/hil/nucleo-g0b1re/test_g0.py`,
-also from `small_cases.py`) talks to the UART console on the ST-LINK's virtual
+also from `small_cases.py`) talks to the UART console port on the ST-LINK's virtual
 COM port: commands and the timer, the button and LED signals, bursts of 16
 commands, and software reset. There's no health module on the G0 yet, so
 there are no fault or watchdog cases. Bursts stay at 16 commands, as in the
@@ -201,7 +201,7 @@ build/hil-venv/bin/python -B -m pytest --hil --hil-config local/hil/nucleo-g0b1r
   tests/hil/nucleo-g0b1re -q
 ```
 
-The USB console is flow controlled: when its 512-byte receive ring cannot take
+The USB console port is flow controlled: when its 512-byte receive ring cannot take
 another 64-byte packet, the device NAKs the host until the console has consumed
 input, so nothing is dropped. The burst test sends 34 commands (476 bytes,
 within the ring) and then 200 (2,800 bytes), and checks that every command is
@@ -325,7 +325,7 @@ USART3 and TCP 1000) and `socat` on the host. Configure it like the other HIL
 builds with `stream-bridge` added to `-Dfeatures=`, point a single-board HIL
 TOML at it, and run that file. The fixture runs
 `socat <usb device>,raw,echo=0 PIPE` to echo the USB serial device; the test
-sends 16 KiB to TCP 2000 and expects it back intact, and checks a console on
+sends 16 KiB to TCP 2000 and expects it back intact, and checks the console ports on
 USART3 and TCP 1000 at once. Other suites assume USB is a console port, so run
 them on a build without `stream-bridge`.
 
@@ -413,7 +413,7 @@ of binary inspection and watermark measurements.
 
 ## Optional SPI SD fixture
 
-Build either Nucleo console with the `sd` feature to include `sd probe`.
+Build either Nucleo console example with the `sd` feature to include `sd probe`.
 `tests/hil/nucleo-h563zi/test_spi.py` and `tests/hil/nucleo-h755zi-q/test_sd.py` share the cases
 in `tests/hil/sd_cases.py`, with board-specific HIL configurations. SPI1 uses
 PA5/PG9/PB5 on H563 or PA5/PA6/PB5 on H755 for SCK/MISO/MOSI, with PD14 GPIO CS

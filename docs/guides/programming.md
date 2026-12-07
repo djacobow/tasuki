@@ -87,7 +87,7 @@ meson compile -C build/boot flash-plan
 
 The plan selects `factory.hex`. Factory programming erases main flash
 and installs a confirmed slot A. When ready, use the programming target
-for your probe. On the serial console, check `boot status`, obtain the
+for your probe. On the UART console port, check `boot status`, obtain the
 board's address with `net status`, then enter `ota enable`. From the host,
 using the address the board reported:
 

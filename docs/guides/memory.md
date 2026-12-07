@@ -88,8 +88,8 @@ Custom cross files must identify the matching `nm` and `objdump` tools.
 Budgets are checked at link time, not estimated before building. Each linker
 memory region rejects an image that does not fit, and each board's linker
 script asserts that static data leaves at least `_Min_Stack_Size` for the
-stack. Feature costs on the H563 add up to within about 1 KiB (the base UART
-console is about 91 KiB of flash and 22 KiB of RAM; `net` adds 35 KiB and
+stack. Feature costs on the H563 add up to within about 1 KiB (the base console
+build, with only its UART port, is about 91 KiB of flash and 22 KiB of RAM; `net` adds 35 KiB and
 78 KiB, `usb` 22 KiB and 12 KiB), so a configure-time estimate is possible;
 it is left until a part small enough to need one (a small G0) is added.
 

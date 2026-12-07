@@ -274,7 +274,7 @@ clock is HSI/CKPER. Startup uses 250 kHz, and sector verification also uses
 1 MHz (below the card's CSD maximum). The application must not assign these
 pins or change CKPER to another source while using the fixture.
 
-Run `sd probe` on a console. It performs the SD v2 startup sequence, reports
+Run `sd probe` on a console port. It performs the SD v2 startup sequence, reports
 OCR, reads CSD/CID (capacity, maximum clock, manufacturer ID, product, revision,
 serial and manufacture date), and uses CMD17 for single-sector reads. The
 current fixture requires SDHC/SDXC with CSD v2 and 512-byte block addressing;

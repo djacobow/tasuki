@@ -203,7 +203,7 @@ build:
 - <a name="tgt-006-06" href="#tgt-006-06">TGT-006-06</a> `platform/stm32/boards/meson.build` is the one recipe for every board. It
   adds what every board of a family gets: the family's platform library, HAL
   driver and fault handlers, the console, and the Tasuki dependency of each
-  selected feature (the USB console, the Ethernet driver). A HAL component
+  selected feature (the USB console port, the Ethernet driver). A HAL component
   the family does not provide is a configure error.
 - <a name="tgt-006-07" href="#tgt-006-07">TGT-006-07</a> What a description cannot say goes in an optional `meson.build` in a
   Tasuki board's directory. The recipe runs it after resolving the
@@ -372,7 +372,7 @@ ETH; stm32h533re has none`.
 | <a name="tgt-012-10" href="#tgt-012-10">TGT-012-10</a> | `file-transfer` | Files and directories on TCP port 1002 | STM32, `net,fatfs` |
 | <a name="tgt-012-11" href="#tgt-012-11">TGT-012-11</a> | `ssd1306` | 128×64 I2C display and shared bus diagnostics | STM32 |
 | <a name="tgt-012-12" href="#tgt-012-12">TGT-012-12</a> | `remote-bus` | Serve I2C1 and LD3 over UDP and use the other board's ([remote bus](io.md#io-018)) | STM32, `net` |
-| <a name="tgt-012-13" href="#tgt-012-13">TGT-012-13</a> | `stream-bridge` | TCP 2000 bridged to the USB port, which leaves the console ([byte streams](io.md#io-015)) | STM32, `net,usb` |
+| <a name="tgt-012-13" href="#tgt-012-13">TGT-012-13</a> | `stream-bridge` | TCP 2000 bridged to the USB port, which then is no console port ([byte streams](io.md#io-015)) | STM32, `net,usb` |
 | <a name="tgt-012-14" href="#tgt-012-14">TGT-012-14</a> | `ota` | Firmware updates; over TCP with `net`, from an SD file with `fatfs` | `-Dbootloader=true`, and `net` or `fatfs` |
 | <a name="tgt-012-15" href="#tgt-012-15">TGT-012-15</a> | `otp-emulator` | OTP commands on the bank-B flash emulator | H563, `-Dbootloader=true`, excludes `otp` |
 | <a name="tgt-012-16" href="#tgt-012-16">TGT-012-16</a> | `otp` | OTP commands on the chip's own OTP (read-only unless `otp_programming`) | a chip with OTP: the H563, H533 and H503 |

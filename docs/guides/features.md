@@ -65,7 +65,7 @@ The H563 and H755 hardware test suites use `hil.io.yaml`. The
 Tasuki's own builds have no description: `-Dfeatures=` is their whole list.
 
 To include the [machine checks](../spec/services.md#svc-002) on the H563
-console, build with a UART port and use `machine status` to see sweep progress.
+console example, build with a UART port and use `machine status` to see sweep progress.
 
 ```sh
 python3 tools/app.py setup build/machine --app examples/stm32_console --features uart,machine-check

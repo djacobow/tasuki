@@ -191,13 +191,13 @@ port 1000 by default. A second connection is
 reset while the first remains active. All commands use the existing dispatcher;
 TCP callbacks only buffer bytes. Disconnect, peer FIN, or link loss discards
 partial input and queued output; half-close is not supported. The next client
-starts a fresh session. Fixed 4 KiB RX and 8 KiB TX buffers bound storage. RX uses
+is a new connection, so its console session starts afresh (IO-015-20). Fixed 4 KiB RX and 8 KiB TX buffers bound storage. RX uses
 TCP flow control. A direct TCP write that exceeds available space fails as a
 unit. Its reply budget is 4 KiB; console output follows the
 [byte-stream contract](io.md#io-015).
 Disconnected output is not retained. The protocol is plain TCP, without Telnet
 negotiation, authentication, or encryption, and relies on local terminal echo.
-Omitting the `tcp` feature removes the console without disabling networking, UART, or USB.
+Omitting the `tcp` feature removes the TCP console port without disabling networking, UART, or USB.
 
 
 <a name="svc-003-03" href="#svc-003-03">SVC-003-03</a> Shared port-agnostic console helpers belong in `lib/console/`, namespace
@@ -402,8 +402,8 @@ erase/program/verification time does not count against it.
 
 <a name="svc-009-05" href="#svc-009-05">SVC-009-05</a> Use versioned binary framing with explicit bounded lengths, fixed byte order,
 and sequential offsets on a dedicated configurable TCP port (default 1001).
-Allow one client/session and provision lwIP for OTA plus the existing port-1000
-console. Binary OTA never travels over the console UART. Future console base64
+Allow one client connection and provision lwIP for OTA plus the existing port-1000
+console port. Binary OTA never travels over the UART console port. Future console base64
 or SD-card adapters feed the same transport-independent engine.
 
 <a name="svc-009-06" href="#svc-009-06">SVC-009-06</a> A Python uploader takes target address and image path and reports progress and
@@ -799,7 +799,7 @@ The Python listing iterator must be exhausted or its socket closed.
 10 `cleanup_failed`, 11 `denied` (wrong object type, nonempty directory, or
 FatFs access denial). Close the connection on any error. Disconnect is also
 how a client aborts an active transfer. This lab service has no authentication
-or encryption, like the existing TCP console and OTA transport.
+or encryption, like the existing TCP console port and OTA transport.
 
 <a name="ssd1306-display"></a>
 <a name="svc-018"></a>
