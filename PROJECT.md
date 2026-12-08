@@ -764,9 +764,10 @@ With logging disabled, severity macros return `Status::ok` without evaluating
 any arguments, and logging buffers, formatting, and scheduler logging hooks are
 omitted. Direct log calls become successful no-ops but still evaluate arguments
 according to normal C++ function-call rules. With logging enabled but no logger
-attached, log calls also return `Status::ok` and discard output, a console
-session's replies included: commands still run, and nothing reaches their
-ports. Commands and logging support all four combinations independently.
+attached, log calls also return `Status::ok` and discard their records, a
+console session's command replies included: commands still run, and no log
+record reaches a port (a terminal's echo of typed input still does). Commands
+and logging support all four combinations independently.
 
 <a name="core-023-03" href="#core-023-03">CORE-023-03</a> The logger owns its severity threshold (`minimum()`), diagnostic snapshot
 (`counters()`), and counter reset (`reset()`).

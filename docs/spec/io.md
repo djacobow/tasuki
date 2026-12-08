@@ -458,8 +458,9 @@ namespace app::gen {
   <a name="io-012-17" href="#io-012-17">IO-012-17</a> An I2C provider is a member with `acquire`/`release`, `probe` and `reset`.
   A scan or reset leases every selected bus first, at task time, rolling back
   on `busy`, so a client's transaction sequence is never interleaved, and
-  releases each bus once its probes or reset end, before printing its map or
-  result ([CORE-005-05](../../PROJECT.md#core-005-05)). Clients
+  releases each bus once its probes or reset end, whatever room the
+  requester's output has, before printing its map or result
+  ([CORE-005-05](../../PROJECT.md#core-005-05)). Clients
   whose operations are single transactions (the expander) take no lease. A
   probe or reset rejected as `busy` by such a transfer is retried on later
   ticks, up to about one second. Output lines are `I2C1 ACK map …`,
@@ -695,6 +696,8 @@ over TCP (IO-015-07), are separate from the console in the same way.
 
 <a name="io-015-02" href="#io-015-02">IO-015-02</a> **`io::stream::Stream`** (`lib/io/stream.hpp`), a handle used in task context:
 `peek()` (the oldest unread bytes, contiguous) and `consume(n)`;
+`readable()`, every byte buffered, which a provider that counts dropped input
+supplies (otherwise what `peek()` shows);
 `write(pieces)`, all-or-nothing (a log line is never split), false when it
 does not fit, and `write(pieces, connection)`, which writes only while that
 connection is still current, checked by the provider as it commits the bytes
@@ -789,12 +792,15 @@ Longer output is a job: reports such as `help` and `board stats` are listings
 ([CORE-014-07](../../PROJECT.md#core-014-07)).
 
 <a name="io-015-18" href="#io-015-18">IO-015-18</a> **Input overrun.** When a port's dropped-input count grows (a sender
-without flow control outran its input buffer), the console discards what the
-stream holds and the rest of the line being received, resumes at the next
-whole line, and writes `<< input overrun: N bytes discarded >>` to that port
-once (N counting the dropped and discarded bytes). Recovery reads within the
-same per-tick input bound as a line (IO-015-08) and continues at the next tick.
-The line after the notice
+without flow control outran its input buffer), bytes are missing where what
+the stream held ends. The console discards exactly what the stream held when
+it saw the loss (`readable()`, IO-015-02), then the rest of the line being
+received through its line end (a CRLF counting once, even when split), so a
+line with a gap never runs; it resumes at the next whole line, which may have
+arrived during recovery, and writes `<< input overrun: N bytes discarded >>`
+to that port once (N counting the dropped and discarded bytes). Recovery
+reads within the same per-tick input bound as a line (IO-015-08) and
+continues at the next tick. The line after the notice
 waits, like any other, until a whole reply budget fits (IO-015-17). Commands
 already accepted keep their replies.
 

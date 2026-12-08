@@ -253,6 +253,69 @@ TEST_CASE("io scan releases each bus before printing its map") {
   CHECK(second.probes == 112);
 }
 
+namespace {
+  // A console port whose room the test sets, counting the lines it takes.
+  struct Requester {
+    std::size_t room = 4096, lines = 0;
+    core::ConsolePort port{this, &kOperations};
+
+    static Requester& Self(void* owner) {
+      return *static_cast<Requester*>(owner);
+    }
+
+    static const core::ConsolePort::Operations kOperations;
+  };
+
+  const core::ConsolePort::Operations Requester::kOperations{
+      [](void*) -> std::uint32_t { return 1; },
+      [](void* owner, const core::LogRecord&, std::uint32_t, core::Pace) {
+        auto& self = Self(owner);
+        if (self.room < 64) {
+          return core::Status::full;
+        }
+        ++self.lines;
+        return core::Status::ok;
+      },
+      [](void*, const core::LogRecord&) -> std::size_t { return 64; },
+      [](void* owner, std::uint32_t) { return Self(owner).room; }};
+}  // namespace
+
+// IO-012-17: a requester that stops reading holds no bus once its probes
+// end; its map waits for room.
+TEST_CASE("io scan frees a bus whose requester has no room for its map") {
+  test::Fake platform;
+  test::NamedBus first{"I2C1"}, second{"I2C4"};
+  io::Runtime<test::Event, test::Fake, test::NamedBus, test::NamedBus> runtime{
+      "io", kBuses, {}, platform, first, second};
+  test::Sink sink;
+  auto logger =
+      core::make_logger(platform, core::SubscriberList{sink.subscriber()});
+  auto scheduler = core::make_scheduler<test::Event>(
+      platform, core::ModuleList{&runtime}, logger);
+  REQUIRE(scheduler.init() == core::Status::ok);
+  Requester requester;
+  {
+    auto in = scheduler.enter({&requester.port, 1});
+    REQUIRE(runtime.Scan(std::string_view{"i2c1"}) == core::Status::ok);
+  }
+  for (int tick = 0; tick < 200 && first.probes < 112; ++tick) {
+    runtime.Tick();
+  }
+  REQUIRE(first.probes == 112);  // the last one's result not yet taken
+  requester.room = 0;
+  runtime.Tick();
+  CHECK_FALSE(first.leased);
+  REQUIRE(first.acquire());  // another client takes the idle bus
+  first.release();
+  CHECK(requester.lines == 0);
+  requester.room = 4096;
+  Ticks(runtime, 20);
+#if TASUKI_LOGGING
+  CHECK(requester.lines == 11);  // the map's ten lines and the end
+#endif
+  CHECK(first.probes == 112);
+}
+
 TEST_CASE("io stats marks counters beyond 32 bits") {
   test::Fake platform;
   test::NamedBus first{"I2C1"}, second{"I2C4"};

@@ -767,6 +767,25 @@ raised three more, now settled:
   result row, passing or the failure, instead of prefixing a failure
   (CORE-014-07).
 
+A review of those fixes ([2026-12-08](reviews/sessions-2026-12-08.md)) found
+edges in them:
+
+- **Recovery discards what was held, not what arrives.** Flushing until the
+  stream looked empty also swallowed input that came in meanwhile, including
+  the damaged line's end and the next command. Streams that count dropped
+  input now report `readable()`; the console discards exactly that count,
+  then lets the line parser discard the rest of the damaged line, so a split
+  CRLF counts once. The invariant is that a line with a gap never runs; a
+  race that miscounts only discards more. Precise recovery is not a goal:
+  the operator sees the notice and retypes.
+- **Bus work never waits for output.** `io scan` and `io reset` probe and
+  reset every tick and release each bus as its hardware work ends; only the
+  reporting states wait for the requester's room (IO-012-17).
+- **The automatic machine-check report leads with its error,** so a nearly
+  full logger keeps it; the interactive listing keeps its five-row layout.
+- CORE-023-02 now says no *log record* reaches a port without a logger; a
+  terminal's echo of typed input is not one.
+
 ## Open questions
 
 None at present.

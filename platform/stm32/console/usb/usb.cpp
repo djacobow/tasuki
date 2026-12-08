@@ -126,7 +126,8 @@ namespace tasuki::platform::stm32 {
         counters.tx_dropped = tx.dropped_frames + tx.errors;
         return counters;
       },
-      true};
+      true,
+      [](void* owner, std::size_t) { return Self(owner).rx_.size(); }};
 
 
 }  // namespace tasuki::platform::stm32

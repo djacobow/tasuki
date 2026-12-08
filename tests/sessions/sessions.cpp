@@ -1255,10 +1255,11 @@ TEST_CASE("machine status shows a failure that happens while it waits") {
 #endif  // TASUKI_LOGGING
 
 // CORE-023-02: logging compiled in but no logger attached is a null sink;
-// a command still runs, and nothing reaches its port, its reply included.
-TEST_CASE("with no logger attached a command runs and writes nothing") {
+// a command still runs, and no log record reaches its port, its reply
+// included. A terminal's echo of what is typed is not a log record.
+TEST_CASE("with no logger attached a command runs and logs nothing") {
   test::Fake platform;
-  QuietStream a, b;
+  QuietStream a{true}, b;
   tasuki::console::Console<test::Event, test::Fake, 2> console{
       platform, {a.stream(), b.stream()}};
   Probe probe;
@@ -1266,10 +1267,17 @@ TEST_CASE("with no logger attached a command runs and writes nothing") {
   auto app = core::make_application<test::Event>(
       platform, core::ModuleList{&console, &probe, &script},
       core::CommandSourceList{console.command_source()});
-  a.type("probe say\nprobe nothing\n");
-  script.actions = {{}, {}, {}, {}, [&] {
+  script.actions = {{},
+                    [&] { a.type("probe s"); },
+                    [&] { a.type("ay\nprobe nothing\n"); },
+                    {},
+                    {},
+                    [&] {
                       CHECK(probe.said == 1);
-                      CHECK(a.output.empty());
+                      CHECK(a.output.find("probe s") != std::string::npos);
+                      CHECK(a.output.find("said") == std::string::npos);
+                      CHECK(a.output.find("> probe") == std::string::npos);
+                      CHECK(a.output.find("nothing") == std::string::npos);
                       CHECK(b.output.empty());
                     }};
   REQUIRE(app.run() == core::Status::ok);

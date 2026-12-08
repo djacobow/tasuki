@@ -318,3 +318,43 @@ TEST_CASE("health decodes a retained exception record") {
       }));
 #endif
 }
+
+// CORE-023-03: the automatic failure report queues its error first, so a
+// logger with little room keeps the record that names the failure.
+TEST_CASE("a machine-check failure's error survives a nearly full log") {
+  using namespace std::chrono_literals;
+  namespace mc = tasuki::machine_check;
+
+  struct Backend {
+    core::Status registers() const { return core::Status::health_failed; }
+
+    std::uintptr_t ram_address(std::size_t offset) const { return offset; }
+
+    std::uintptr_t flash_address(std::size_t offset) const { return offset; }
+
+    mc::Slice ram(std::size_t) const { return {core::Status::ok, 0u}; }
+
+    mc::Slice flash(std::size_t) const { return {core::Status::ok, 0u}; }
+  };
+
+  test::Fake platform;
+  mc::Module<Backend, test::Event> machine;
+  test::TestModule control;
+  test::Sink sink;
+  auto logger =
+      core::make_logger<2>(platform, core::SubscriberList{sink.subscriber()});
+  auto scheduler = core::make_scheduler<test::Event>(
+      platform, core::ModuleList{&machine, &control}, logger);
+  control.first_action = [&] { scheduler.stop(); };
+  REQUIRE(scheduler.schedule<&test::TestModule::first>(control, 1s) ==
+          core::Status::ok);
+  REQUIRE(scheduler.run() == core::Status::ok);
+  REQUIRE(machine.scan().state() == mc::Phase::failed);
+#if TASUKI_LOGGING
+  CHECK(std::any_of(
+      sink.records.begin(), sink.records.end(), [](const test::Record& r) {
+        return r.severity == core::Level::error &&
+               r.message == "Machine check failed: registers (health_failed)";
+      }));
+#endif
+}

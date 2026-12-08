@@ -43,6 +43,10 @@ namespace tasuki::io::stream {
   // Input: peek() is the oldest unread bytes, contiguous (possibly fewer than
   //   are buffered); consume(n) releases n of them. A full input buffer
   //   drops new bytes and counts them; the sender is never blocked.
+  //   readable() is how many bytes are buffered: a provider whose
+  //   counters() can report rx_dropped supplies it, so the console can
+  //   discard exactly what was held when input was lost (IO-015-18);
+  //   without it, readable() is what peek() shows.
   // Output: write(pieces) copies every piece before returning, or none of
   //   them (a log line is never split); false when they do not fit now.
   //   write(pieces, connection) writes only while that connection is still
@@ -71,6 +75,7 @@ namespace tasuki::io::stream {
       std::uint32_t (*connection)(void*, std::size_t);
       Counters (*counters)(void*, std::size_t);
       bool echo;
+      std::size_t (*readable)(void*, std::size_t) = nullptr;
     };
 
     constexpr Stream() = default;
@@ -85,6 +90,14 @@ namespace tasuki::io::stream {
     std::span<const char> peek() const {
       return operations_ ? operations_->peek(owner_, index_)
                          : std::span<const char>{};
+    }
+
+    std::size_t readable() const {
+      if (!operations_) {
+        return 0;
+      }
+      return operations_->readable ? operations_->readable(owner_, index_)
+                                   : operations_->peek(owner_, index_).size();
     }
 
     void consume(std::size_t size) const {
@@ -174,6 +187,12 @@ namespace tasuki::io::stream {
     void clear() {
       tail_.store(head_.load(std::memory_order_acquire),
                   std::memory_order_release);
+    }
+
+    // Bytes buffered (the consumer's view).
+    std::size_t size() const {
+      return head_.load(std::memory_order_acquire) -
+             tail_.load(std::memory_order_relaxed);
     }
 
     // Bytes push() can take now (the producer's view).

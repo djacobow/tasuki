@@ -50,7 +50,10 @@ independent normal task to supervise progress.
 passes. For RAM and flash it reports the address of the next chunk, successful
 chunks and completed sweeps since reset. Its last row is the result, passing or
 the failure, so the report keeps one layout as a listing
-([CORE-014-07](../../PROJECT.md#core-014-07)). A mismatch or read failure stops the
+([CORE-014-07](../../PROJECT.md#core-014-07)). At the first failure the module
+logs the error first, then the progress rows, so a logger short of room keeps
+the record that names the failure
+([CORE-023-03](../../PROJECT.md#core-023-03)). A mismatch or read failure stops the
 scan and preserves the failing phase, status and cursor until reset.
 
 <a name="svc-002-02" href="#svc-002-02">SVC-002-02</a> `machine.snapshot()` returns those values by copy. To supervise a background

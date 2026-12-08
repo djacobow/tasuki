@@ -39,11 +39,13 @@ namespace tasuki::console {
     };
 
     // Consumes bytes up to and including the first line terminator, leaving
-    // the rest to the caller. A partial line persists across calls.
+    // the rest to the caller; complete unless that line was discarded. A
+    // partial line persists across calls.
     Consumed consume(std::span<const char> bytes, Line& line) {
       for (std::size_t i = 0; i < bytes.size(); ++i) {
-        if (Receive(bytes[i], line)) {
-          return {i + 1, true};
+        const auto end = Receive(bytes[i], line);
+        if (end != End::none) {
+          return {i + 1, end == End::complete};
         }
       }
       return {bytes.size(), false};
@@ -58,6 +60,13 @@ namespace tasuki::console {
       discard_ = true;
     }
 
+    // Lost input (an overrun, reported once by its own notice): discards
+    // the line through its terminator, like error() but not counted.
+    void skip() { discard_ = true; }
+
+    // Whether the line being received is being discarded.
+    bool skipping() const { return discard_; }
+
     // A new session: do not combine old input with a new connection.
     void reset() {
       line_ = {};
@@ -70,10 +79,12 @@ namespace tasuki::console {
     std::uint32_t take_dropped() { return std::exchange(dropped_, 0); }
 
    private:
-    bool Receive(char byte, Line& out) {
+    enum class End { none, discarded, complete };
+
+    End Receive(char byte, Line& out) {
       if (byte == '\n' && previous_cr_) {
         previous_cr_ = false;
-        return false;
+        return End::none;
       }
       previous_cr_ = byte == '\r';
       if (byte == '\r' || byte == '\n') {
@@ -83,7 +94,7 @@ namespace tasuki::console {
         }
         line_.size = 0;
         discard_ = false;
-        return complete;
+        return complete ? End::complete : End::discarded;
       }
       if (byte == '\b' || byte == '\x7f') {
         // Once overlength, retain the rejection marker through Return.
@@ -93,7 +104,7 @@ namespace tasuki::console {
       } else if (!discard_ && line_.size < line_.bytes.size()) {
         line_.bytes[line_.size++] = byte;
       }
-      return false;
+      return End::none;
     }
 
     Line line_;

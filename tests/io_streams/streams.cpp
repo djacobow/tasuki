@@ -298,3 +298,58 @@ TEST_CASE("overrun recovery reads at most 512 bytes of a port per poll") {
   CHECK(most == 512);
   CHECK(uart.output == "<< input overrun: 1701 bytes discarded >>\r\n");
 }
+
+namespace {
+  // A 1 KiB port (the STM32 console UART's input) that has just lost one
+  // byte past 1024 held, and a poll that records the most bytes it read.
+  struct Flooded {
+    test::Fake platform;
+    testing_streams::BasicFakeStream<1024> uart;
+    tasuki::console::Console<test::Event, test::Fake, 1> console{
+        platform, {(uart.echo = false, uart.stream())}};
+    std::size_t most = 0;
+
+    Flooded() {
+      CHECK(Poll() == "<none>");  // the connection starts
+      uart.type(std::string(1025, 'x'));
+    }
+
+    std::string Poll() {
+      const auto before = uart.consumed;
+      auto line = NextLine(console);
+      most = std::max(most, uart.consumed - before);
+      return line;
+    }
+  };
+}  // namespace
+
+// IO-015-18: input that arrives while the held bytes are being discarded
+// is not mistaken for them; the damaged line ends at its own line end.
+TEST_CASE("a command sent during overrun recovery survives") {
+  Flooded port;
+  CHECK(port.Poll() == "<none>");  // 512 of the 1024 held
+  port.uart.type("\rnext\r");
+  CHECK(port.Poll() == "<none>");  // the other 512
+  CHECK(port.Poll() == "next");
+  CHECK(port.Poll() == "<none>");
+  CHECK(port.uart.output == "<< input overrun: 1026 bytes discarded >>\r\n");
+  CHECK(port.most == 512);
+}
+
+// IO-015-18: the damaged line's CRLF ends it once, even split between polls.
+TEST_CASE("an overrun's CRLF split at the poll limit ends the line once") {
+  for (const std::size_t filler : {510u, 511u}) {
+    CAPTURE(filler);
+    Flooded port;
+    CHECK(port.Poll() == "<none>");
+    CHECK(port.Poll() == "<none>");  // the held bytes are gone
+    port.uart.type(std::string(filler, 'y') + "\r\nnext\n");
+    CHECK(port.Poll() == "<none>");  // the poll limit ends at the CR or LF
+    CHECK(port.Poll() == "next");
+    // The held bytes, the byte lost, the filler and the CR.
+    CHECK(port.uart.output ==
+          "<< input overrun: " + std::to_string(1025 + filler + 1) +
+              " bytes discarded >>\r\n");
+    CHECK(port.most == 512);
+  }
+}

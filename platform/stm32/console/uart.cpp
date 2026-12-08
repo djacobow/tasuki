@@ -104,7 +104,8 @@ namespace tasuki::platform::stm32 {
             self.line_errors_.load(std::memory_order_relaxed);
         return counters;
       },
-      true};
+      true,
+      [](void* owner, std::size_t) { return Self(owner).rx_.size(); }};
 
 
 }  // namespace tasuki::platform::stm32

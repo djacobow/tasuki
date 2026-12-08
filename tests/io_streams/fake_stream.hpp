@@ -94,7 +94,8 @@ namespace testing_streams {
                 c.rx_dropped = Self(o).input.dropped();
                 return c;
               },
-              echo};
+              echo,
+              [](void* o, std::size_t) { return Self(o).input.size(); }};
     }
 
     static inline const stream::Stream::Operations kEcho = Make(true),

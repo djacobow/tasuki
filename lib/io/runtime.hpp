@@ -369,15 +369,17 @@ namespace tasuki::io {
           signals_->tick(now);
         }
       }
-      // The bus tools report to whoever asked, a step at a time once the
-      // requester's stream has room for what a step logs (at most two
-      // lines), so the result is not lost to a full output. Each bus is
-      // released once its probing or reset ends, before its map prints, and
-      // after core::ReplyRequest::kWait without room the steps carry on best
-      // effort, so an unread console cannot hold a bus.
+      // The bus tools report to whoever asked. Probing and resetting run
+      // every tick whatever the requester's output, and release each bus as
+      // its hardware work ends (IO-012-17); the steps that report (an error,
+      // a reset result, a map line, the end) wait until the requester's
+      // stream has room for what a step logs (at most two lines), so the
+      // result is not lost to a full output, and after
+      // core::ReplyRequest::kWait without room carry on best effort.
       if (tools_request_.idle()) {
         tools_.tick(*this);
-      } else if (tools_request_.ready(this->scheduler().now(), 2)) {
+      } else if (!Reports(tools_.state()) ||
+                 tools_request_.ready(this->scheduler().now(), 2)) {
         auto in = this->scheduler().enter(tools_request_.reply());
         tools_.tick(*this);
       }
@@ -747,9 +749,23 @@ namespace tasuki::io {
       return core::Status::ok;
     }
 
-    enum class State : std::uint8_t { idle, probing, resetting, printing };
+    // probing and resetting use the bus and log nothing; the rest of a
+    // request's states report and use no bus.
+    enum class State : std::uint8_t {
+      idle,
+      probing,
+      resetting,
+      printing,     // the map, a line per step
+      scan_failed,  // the probe error, then the next bus
+      reset_done,   // the reset result, then the next bus
+    };
 
-    class Tools : public core::StateMachine<Tools, State, State::idle, 4> {
+    static constexpr bool Reports(State state) {
+      return state == State::printing || state == State::scan_failed ||
+             state == State::reset_done;
+    }
+
+    class Tools : public core::StateMachine<Tools, State, State::idle, 6> {
      public:
       void Step(State cs, State& ns, Runtime& self) {
         switch (cs) {
@@ -777,16 +793,10 @@ namespace tasuki::io {
               if (!error && ++self.address_ == 0x78) {
                 self.ReleaseBus(self.bus_);
                 self.map_line_ = 0;
-                ns = State::printing;  // the map, a line per step
+                ns = State::printing;
               } else if (error) {
                 self.ReleaseBus(self.bus_);
-                self.bus_ = self.Next(self.bus_ + 1);
-                if (self.bus_ == kCount) {
-                  self.Finish();
-                  ns = State::idle;
-                } else {
-                  self.BeginBus();
-                }
+                ns = State::scan_failed;
               } else {
                 self.StartProbe();
               }
@@ -799,32 +809,38 @@ namespace tasuki::io {
                 break;
               }
               self.ReleaseBus(self.bus_);
-              self.ReportReset();
-              self.bus_ = self.Next(self.bus_ + 1);
-              if (self.bus_ == kCount) {
-                self.Finish();
-                ns = State::idle;
-              } else {
-                self.BeginBus();
-              }
+              ns = State::reset_done;
             }
             break;
           case State::printing:
             self.PrintMapLine(self.map_line_);
             if (++self.map_line_ == kMapLines) {
-              self.bus_ = self.Next(self.bus_ + 1);
-              if (self.bus_ == kCount) {
-                self.Finish();
-                ns = State::idle;
-              } else {
-                self.BeginBus();
-                ns = State::probing;
-              }
+              ns = self.NextBus();
             }
+            break;
+          case State::scan_failed:
+            self.ScanError(self.completion_);
+            ns = self.NextBus();
+            break;
+          case State::reset_done:
+            self.ReportReset();
+            ns = self.NextBus();
             break;
         }
       }
     };
+
+    // After a bus's report: begins the next selected bus, or ends the
+    // request.
+    State NextBus() {
+      bus_ = Next(bus_ + 1);
+      if (bus_ == kCount) {
+        Finish();
+        return State::idle;
+      }
+      BeginBus();
+      return reset_requested_ ? State::resetting : State::probing;
+    }
 
     // `busy` means another client's transfer holds the controller (clients
     // with single-transaction operations, such as an expander, do not take

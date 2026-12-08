@@ -50,7 +50,11 @@ namespace tasuki::machine_check {
       if (scan_.state() != Phase::failed) {
         scan_.tick(backend_);
         if (scan_.state() == Phase::failed) {
-          StatusReport();
+          // The error first: a busy logger keeps the record that names the
+          // failure before the progress rows (CORE-023-03).
+          const auto status = snapshot();
+          Failure(status);
+          Progress(status);
         }
       }
     }
@@ -69,18 +73,26 @@ namespace tasuki::machine_check {
     // still shows, in the last row.
     void StatusReport() {
       const auto status = snapshot();
+      Progress(status);
+      if (status.failure != core::Status::ok) {
+        Failure(status);
+      } else {
+        I_("Machine check passing");
+      }
+    }
+
+    void Failure([[maybe_unused]] const ModuleSnapshot& status) {
+      E_("Machine check failed: {} ({})", PhaseName(status.failed_check),
+         enum_name(status.failure));
+    }
+
+    void Progress([[maybe_unused]] const ModuleSnapshot& status) {
       I_("Phase {}, slices {}", PhaseName(status.phase), status.slices);
       I_("Register passes {}", status.register_passes);
       I_("RAM 0x{08x}, chunks {}, sweeps {}", status.ram_address,
          status.ram.chunks, status.ram.sweeps);
       I_("Flash 0x{08x}, chunks {}, sweeps {}", status.flash_address,
          status.flash.chunks, status.flash.sweeps);
-      if (status.failure != core::Status::ok) {
-        E_("Machine check failed: {} ({})", PhaseName(status.failed_check),
-           enum_name(status.failure));
-      } else {
-        I_("Machine check passing");
-      }
     }
 
     Backend backend_;
