@@ -138,7 +138,9 @@ namespace tasuki::core {
                                         Capacity.yield_depth);
   }
 
-  // Commands without logging. Sources remain externally owned and stable.
+  // Commands without logging: commands run, and their replies, like every
+  // log call, go nowhere (CORE-023-02). Sources remain externally owned
+  // and stable.
   template <typename Event = NoEvent, Capacities Capacity = {}, typename P,
             typename... M, std::size_t Sources>
   auto make_application(P& platform, ModuleList<M...> modules,

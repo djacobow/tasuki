@@ -492,10 +492,12 @@ dispatcher); nothing is allocated, and it must outlive its activity.
   the step ends at the first line that does not fit, so a report written as
   plain log calls goes out whole however little room its output has. A line
   whose content changed between steps (a live counter) goes out as it was when
-  its turn came. Each session has one listing and the scheduler one for work
+  its turn came. Lines are skipped by position, so a report keeps the same rows
+  in every step; a row that depends on live state (a failure) is always present
+  or comes last. Each session has one listing and the scheduler one for work
   outside a session; `list()` returns `busy` while that one is active.
   `help`, `board stats`, `health fault`, `io tree`, `io stats`, `io signals`,
-  `otp status`, `machine_check status` and `net status` are listings.
+  `otp status`, `machine status` and `net status` are listings.
 
 <a name="task-timing-statistics"></a>
 <a name="core-015"></a>
@@ -762,8 +764,9 @@ With logging disabled, severity macros return `Status::ok` without evaluating
 any arguments, and logging buffers, formatting, and scheduler logging hooks are
 omitted. Direct log calls become successful no-ops but still evaluate arguments
 according to normal C++ function-call rules. With logging enabled but no logger
-attached, log calls also return `Status::ok` and discard output. Commands and
-logging support all four combinations independently.
+attached, log calls also return `Status::ok` and discard output, a console
+session's replies included: commands still run, and nothing reaches their
+ports. Commands and logging support all four combinations independently.
 
 <a name="core-023-03" href="#core-023-03">CORE-023-03</a> The logger owns its severity threshold (`minimum()`), diagnostic snapshot
 (`counters()`), and counter reset (`reset()`).

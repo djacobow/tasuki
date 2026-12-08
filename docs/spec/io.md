@@ -751,7 +751,8 @@ selected.
 source and log subscriber; diagnostic log lines to every connected port; per
 port a console session (IO-015-16), its own line collection, echo (where
 `echo()`), and a fresh line at each new connection; input polled round robin,
-one line per tick. The description's
+one line per tick and at most 512 input bytes per port per tick, input overrun
+recovery (IO-015-18) included. The description's
 `console` node (`tasuki/console`, `port0` to `port3`, all optional) has no
 driver but `handles: true`, so the checker reserves its ports and the
 generator adds `std::array<io::stream::Stream, N> console_ports` (the connected
@@ -791,7 +792,9 @@ Longer output is a job: reports such as `help` and `board stats` are listings
 without flow control outran its input buffer), the console discards what the
 stream holds and the rest of the line being received, resumes at the next
 whole line, and writes `<< input overrun: N bytes discarded >>` to that port
-once (N counting the dropped and discarded bytes). The line after the notice
+once (N counting the dropped and discarded bytes). Recovery reads within the
+same per-tick input bound as a line (IO-015-08) and continues at the next tick.
+The line after the notice
 waits, like any other, until a whole reply budget fits (IO-015-17). Commands
 already accepted keep their replies.
 

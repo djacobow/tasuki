@@ -267,3 +267,34 @@ TEST_CASE("a marking port says how many bytes it dropped once it has room") {
   CHECK_FALSE(console.get_line());
   CHECK(uart.output == single);  // once
 }
+
+// IO-015-08, IO-015-18: recovering from an input overrun reads within the
+// same per-poll bound as a line, so a flooded port never holds up another.
+TEST_CASE("overrun recovery reads at most 512 bytes of a port per poll") {
+  test::Fake platform;
+  testing_streams::BasicFakeStream<1024> uart;
+  FakeStream tcp;
+  uart.echo = tcp.echo = false;
+  tasuki::console::Console<test::Event, test::Fake, 2> console{
+      platform, {uart.stream(), tcp.stream()}};
+  std::size_t most = 0;
+  auto poll = [&] {
+    const auto before = uart.consumed;
+    auto line = NextLine(console);
+    most = std::max(most, uart.consumed - before);
+    return line;
+  };
+  CHECK(poll() == "<none>");          // both connections start
+  uart.type(std::string(1100, 'x'));  // 1024 held, 76 dropped, no line end
+  tcp.type("help\n");
+  CHECK(poll() == "help");
+  CHECK(poll() == "<none>");  // the rest of what was held
+  uart.type(std::string(600, 'y') + "\nnext\n");
+  std::string line = "<none>";
+  for (int n = 0; n < 4 && line == "<none>"; ++n) {
+    line = poll();
+  }
+  CHECK(line == "next");
+  CHECK(most == 512);
+  CHECK(uart.output == "<< input overrun: 1701 bytes discarded >>\r\n");
+}

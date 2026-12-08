@@ -1179,8 +1179,14 @@ namespace tasuki::core {
     // does not fit is refused (full) rather than dropped, so the job can
     // log it again; a listing's step skips the lines earlier steps
     // delivered and stops at the first refused one (core::Listing).
+    // With no logger attached every log call, a session's replies included,
+    // goes nowhere (CORE-023-02).
     Status LogArgs(Audience audience, Level level, SourceLocation location,
                    const FormatArgs& message) {
+      if constexpr (!kHasLogging) {
+        (void)audience, (void)level, (void)location, (void)message;
+        return Status::ok;
+      }
       if (platform_.in_interrupt()) {
         return logging_.write(level, location, message);
       }

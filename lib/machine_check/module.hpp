@@ -63,18 +63,24 @@ namespace tasuki::machine_check {
       return status != core::Status::ok ? status : snapshot().failure;
     }
 
+    // The same five rows whatever the result, which comes last: a listing
+    // retried after a stall (CORE-014-07) skips rows by position and reads
+    // a fresh snapshot each step, so a failure that happens mid-listing
+    // still shows, in the last row.
     void StatusReport() {
       const auto status = snapshot();
-      if (status.failure != core::Status::ok) {
-        E_("Machine check failed: {} ({})", PhaseName(status.failed_check),
-           enum_name(status.failure));
-      }
       I_("Phase {}, slices {}", PhaseName(status.phase), status.slices);
       I_("Register passes {}", status.register_passes);
       I_("RAM 0x{08x}, chunks {}, sweeps {}", status.ram_address,
          status.ram.chunks, status.ram.sweeps);
       I_("Flash 0x{08x}, chunks {}, sweeps {}", status.flash_address,
          status.flash.chunks, status.flash.sweeps);
+      if (status.failure != core::Status::ok) {
+        E_("Machine check failed: {} ({})", PhaseName(status.failed_check),
+           enum_name(status.failure));
+      } else {
+        I_("Machine check passing");
+      }
     }
 
     Backend backend_;

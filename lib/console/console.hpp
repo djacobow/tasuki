@@ -72,11 +72,15 @@ namespace tasuki::console {
   // is a terminal (Stream::echo), its own echo of the line being typed, kept
   // below other output. A stream whose connection changes (a TCP or USB
   // connection, a link reset) starts with an empty line. Input is polled
-  // round robin, at most one complete line per call, and at most 512 bytes
-  // per port per call. Task context only.
+  // round robin, at most one complete line per call, and at most kPollBytes
+  // per port per call, input overrun recovery included. Task context only.
   template <typename Platform, std::size_t N>
   class StreamSet {
    public:
+    // Room for a whole command line (256 bytes) and its line end in one
+    // call, so a 1 Mbaud UART's line is taken as fast as it arrives.
+    static constexpr std::size_t kPollBytes = 512;
+
     // format: each session's format at every new connection.
     StreamSet(Platform& platform,
               const std::array<io::stream::Stream, N>& streams,
@@ -255,10 +259,12 @@ namespace tasuki::console {
       bool replying = false;
       std::size_t reply_used = 0;
       // Input overrun recovery: the stream's dropped-input count last seen,
-      // bytes discarded so far, whether input is being skipped to the next
-      // line end, and the count for a notice not yet written.
+      // bytes discarded so far, whether what the stream held is still being
+      // flushed, whether input is being skipped to the next line end, and
+      // the count for a notice not yet written. Recovery takes its bytes from
+      // the same per-poll allowance as a line, so it may span polls.
       std::uint32_t rx_dropped = 0, discarding = 0, overrun = 0;
-      bool skipping = false;
+      bool flushing = false, skipping = false;
     };
 
     // "<< N bytes dropped >>" and a line end, or nothing for N = 0.
@@ -447,7 +453,7 @@ namespace tasuki::console {
         state.line_errors = counters.line_errors;
         state.rx_dropped = counters.rx_dropped;
         state.discarding = state.overrun = 0;
-        state.skipping = false;
+        state.flushing = state.skipping = false;
       }
       return connection != 0;
     }
@@ -470,22 +476,25 @@ namespace tasuki::console {
         state.line_errors = counters.line_errors;
         state.input.error();
       }
+      // At most kPollBytes of input per call, recovery included, so one
+      // port's overload never holds up the others (SVC-003-03).
+      std::size_t budget = kPollBytes;
       // The far end sent more than the stream could buffer: everything it
       // holds goes, then everything up to the next line end, so the session
       // starts again on a whole line, and says so once.
       if (counters.rx_dropped != state.rx_dropped) {
         state.discarding += counters.rx_dropped - state.rx_dropped;
         state.rx_dropped = counters.rx_dropped;
-        for (auto bytes = state.stream.peek(); !bytes.empty();
-             bytes = state.stream.peek()) {
-          state.discarding += static_cast<std::uint32_t>(bytes.size());
-          state.stream.consume(bytes.size());
-        }
         state.input.reset();
-        state.skipping = true;
+        state.flushing = state.skipping = true;
+      }
+      if (state.flushing) {
+        if (!Flush(state, budget)) {
+          return false;
+        }
       }
       if (state.skipping) {
-        if (!Skip(state)) {
+        if (!Skip(state, budget)) {
           return false;
         }
         Notices(state);  // before the line that follows
@@ -495,9 +504,6 @@ namespace tasuki::console {
           return false;
         }
       }
-      // Room for a whole command line (256 bytes) and its line end in one
-      // call, so a 1 Mbaud UART's line is taken as fast as it arrives.
-      std::size_t budget = 512;
       while (budget) {
         const auto bytes = state.stream.peek();
         if (bytes.empty()) {
@@ -552,11 +558,32 @@ namespace tasuki::console {
       }
     }
 
-    // Discards input through the next line end (and a "\n" right after a
-    // "\r"); false while none has arrived yet.
-    static bool Skip(StreamState& state) {
+    // Discards what the stream holds, out of budget; false while the
+    // budget ran out first.
+    static bool Flush(StreamState& state, std::size_t& budget) {
       for (auto bytes = state.stream.peek(); !bytes.empty();
            bytes = state.stream.peek()) {
+        if (budget == 0) {
+          return false;
+        }
+        const std::size_t size = bytes.size() < budget ? bytes.size() : budget;
+        state.discarding += static_cast<std::uint32_t>(size);
+        state.stream.consume(size);
+        budget -= size;
+      }
+      state.flushing = false;
+      return true;
+    }
+
+    // Discards input through the next line end (and a "\n" right after a
+    // "\r"), out of budget; false while none has arrived yet or the budget
+    // ran out first.
+    static bool Skip(StreamState& state, std::size_t& budget) {
+      for (auto bytes = state.stream.peek(); !bytes.empty() && budget;
+           bytes = state.stream.peek()) {
+        if (bytes.size() > budget) {
+          bytes = bytes.first(budget);
+        }
         std::size_t end = 0;
         while (end < bytes.size() && bytes[end] != '\n' && bytes[end] != '\r') {
           ++end;
@@ -564,6 +591,7 @@ namespace tasuki::console {
         if (end == bytes.size()) {
           state.discarding += static_cast<std::uint32_t>(end);
           state.stream.consume(end);
+          budget -= end;
           continue;
         }
         if (bytes[end] == '\r' && end + 1 < bytes.size() &&
@@ -572,6 +600,7 @@ namespace tasuki::console {
         }
         state.discarding += static_cast<std::uint32_t>(end + 1);
         state.stream.consume(end + 1);
+        budget -= end + 1;
         state.overrun = state.discarding;
         state.discarding = 0;
         state.skipping = false;

@@ -543,7 +543,7 @@ board before the next starts.
    - **Listings instead of per-report cursors.** `core::Listing` runs a report
      as a job by calling it again each step and skipping the lines earlier
      steps delivered (CORE-014-07). Help, `board stats`, `health fault`,
-     `io tree/stats/signals`, `otp status`, `machine_check status` and
+     `io tree/stats/signals`, `otp status`, `machine status` and
      `net status` became listings with no cursor of their own; each session
      has one listing and the scheduler one. Jobs learn whether a line fit from
      each log call's status (`full`), not from a byte count in `JobTurn`.
@@ -750,6 +750,22 @@ It also renamed `core::Session` to `core::ConsolePort` (the object outlives
 connections; a session is one connection on it), `InputLine::session` to
 `reply_to`, `ReplyTo::session` to `port`, and the formats `session|standard`
 to `plain|timestamped`.
+
+The follow-up review ([2026-12-07](reviews/sessions-follow-up-2026-12-07.md))
+raised three more, now settled:
+
+- **No attached logger is a null sink.** Commands still run, but nothing they
+  log reaches a port, replies included (CORE-023-02). The alternative,
+  replies independent of logging, was rejected: a build without a logger
+  should stay silent.
+- **Overrun recovery shares the per-poll input bound.** Flushing the stream
+  and skipping to the next line end read at most 512 bytes a poll, like a
+  line, and continue at the next poll, so a flooded port never delays
+  another (IO-015-08, IO-015-18).
+- **A listing keeps one layout.** Retries skip rows by position, so a report
+  must not insert rows as state changes. `machine status` now ends with a
+  result row, passing or the failure, instead of prefixing a failure
+  (CORE-014-07).
 
 ## Open questions
 

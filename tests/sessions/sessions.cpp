@@ -14,6 +14,7 @@
 #include "drivers/adapters/line_loopback.hpp"
 #include "drivers/adapters/ssd1306.hpp"
 #include "io_streams/fake_stream.hpp"
+#include "machine_check/module.hpp"
 #include "support.hpp"
 
 namespace core = tasuki::core;
@@ -1192,4 +1193,84 @@ TEST_CASE("the line after an input overrun waits for a whole reply's room") {
                CHECK(bench.a.output.find("dropped >>") == std::string::npos);
              }});
 }
+
+namespace {
+  // Machine checks whose result a test sets.
+  struct Checks {
+    static inline core::Status result = core::Status::ok;
+
+    core::Status registers() const { return result; }
+
+    std::uintptr_t ram_address(std::size_t offset) const { return offset; }
+
+    std::uintptr_t flash_address(std::size_t offset) const { return offset; }
+
+    tasuki::machine_check::Slice ram(std::size_t offset) const {
+      return {result, offset ? 0u : 64u};
+    }
+
+    tasuki::machine_check::Slice flash(std::size_t offset) const {
+      return {result, offset ? 0u : 256u};
+    }
+  };
+}  // namespace
+
+// CORE-014-07: a listing retried after a stall skips rows by position, so a
+// report keeps its layout and a failure that happens mid-listing shows.
+TEST_CASE("machine status shows a failure that happens while it waits") {
+  namespace mc = tasuki::machine_check;
+  Checks::result = core::Status::ok;
+  DeviceBench<mc::Module<Checks, test::Event>> bench;
+  // Once the first row is out, A stops reading and the checks fail.
+  std::function<void()> watch = [&] {
+    if (bench.a.output.find("Phase ") != std::string::npos) {
+      bench.a.capacity = bench.a.output.size();
+      Checks::result = core::Status::health_failed;
+    } else {
+      bench.a.before_write = watch;
+    }
+  };
+  bench.a.before_write = watch;
+  bench.a.type("machine status\n");
+  std::vector<std::function<void()>> steps(30);
+  steps.push_back([&] {
+    REQUIRE(bench.device.scan().state() == mc::Phase::failed);
+    bench.a.capacity = 4096;
+  });
+  steps.resize(steps.size() + 5);
+  steps.push_back([&] {
+    const auto a = Messages(bench.a.output);
+    auto rows = [&](std::string_view text) {
+      return std::count_if(a.begin(), a.end(), [&](const std::string& line) {
+        return line.find(text) != std::string::npos;
+      });
+    };
+    CHECK(rows("Phase ") == 1);
+    CHECK(rows("Machine check failed") == 1);
+    CHECK(rows("Machine check passing") == 0);
+  });
+  bench.Run(std::move(steps));
+  Checks::result = core::Status::ok;
+}
 #endif  // TASUKI_LOGGING
+
+// CORE-023-02: logging compiled in but no logger attached is a null sink;
+// a command still runs, and nothing reaches its port, its reply included.
+TEST_CASE("with no logger attached a command runs and writes nothing") {
+  test::Fake platform;
+  QuietStream a, b;
+  tasuki::console::Console<test::Event, test::Fake, 2> console{
+      platform, {a.stream(), b.stream()}};
+  Probe probe;
+  Script script;
+  auto app = core::make_application<test::Event>(
+      platform, core::ModuleList{&console, &probe, &script},
+      core::CommandSourceList{console.command_source()});
+  a.type("probe say\nprobe nothing\n");
+  script.actions = {{}, {}, {}, {}, [&] {
+                      CHECK(probe.said == 1);
+                      CHECK(a.output.empty());
+                      CHECK(b.output.empty());
+                    }};
+  REQUIRE(app.run() == core::Status::ok);
+}

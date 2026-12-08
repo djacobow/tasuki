@@ -13,8 +13,11 @@ namespace testing_streams {
 
   namespace stream = tasuki::io::stream;
 
-  struct FakeStream {
-    stream::Ring<64> input;
+  // Input: an Input-byte ring, and the bytes consumed from it so far.
+  template <std::size_t Input>
+  struct BasicFakeStream {
+    stream::Ring<Input> input;
+    std::size_t consumed = 0;
     std::string output;
     std::size_t capacity = 4096;  // output bytes accepted before writes fail
     // The most one write takes, as providers' writable() never exceeds
@@ -44,8 +47,8 @@ namespace testing_streams {
       input.clear();
     }
 
-    static FakeStream& Self(void* owner) {
-      return *static_cast<FakeStream*>(owner);
+    static BasicFakeStream& Self(void* owner) {
+      return *static_cast<BasicFakeStream*>(owner);
     }
 
     static bool Write(void* owner, std::size_t,
@@ -75,29 +78,29 @@ namespace testing_streams {
     }
 
     static constexpr stream::Stream::Operations Make(bool echo) {
-      return {
-          [](void* o, std::size_t) { return Self(o).input.peek(); },
-          [](void* o, std::size_t, std::size_t n) { Self(o).input.consume(n); },
-          Write,
-          [](void* o, std::size_t) {
-            const auto room = Self(o).capacity - Self(o).output.size();
-            return room < Self(o).max_write ? room : Self(o).max_write;
-          },
-          [](void* o, std::size_t) { return Self(o).connection; },
-          [](void* o, std::size_t) {
-            auto c = Self(o).counters;
-            c.rx_dropped = Self(o).input.dropped();
-            return c;
-          },
-          echo};
+      return {[](void* o, std::size_t) { return Self(o).input.peek(); },
+              [](void* o, std::size_t, std::size_t n) {
+                Self(o).input.consume(n);
+                Self(o).consumed += n;
+              },
+              Write,
+              [](void* o, std::size_t) {
+                const auto room = Self(o).capacity - Self(o).output.size();
+                return room < Self(o).max_write ? room : Self(o).max_write;
+              },
+              [](void* o, std::size_t) { return Self(o).connection; },
+              [](void* o, std::size_t) {
+                auto c = Self(o).counters;
+                c.rx_dropped = Self(o).input.dropped();
+                return c;
+              },
+              echo};
     }
 
-    static const stream::Stream::Operations kEcho, kQuiet;
+    static inline const stream::Stream::Operations kEcho = Make(true),
+                                                   kQuiet = Make(false);
   };
 
-  inline const stream::Stream::Operations FakeStream::kEcho =
-      FakeStream::Make(true);
-  inline const stream::Stream::Operations FakeStream::kQuiet =
-      FakeStream::Make(false);
+  using FakeStream = BasicFakeStream<64>;
 
 }  // namespace testing_streams
